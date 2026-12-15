@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckSquare,
   GraduationCap,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -20,6 +21,7 @@ import Subjects from './components/Subjects';
 import Homework from './components/Homework';
 import ProfileModal from './components/ProfileModal';
 import AiAssistant from './components/AiAssistant';
+import Flashcards from './components/Flashcards';
 import {
   getCachedActiveUser,
   normalizeUsername,
@@ -34,6 +36,7 @@ const TOP_NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashb
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
   { id: 'grades', label: 'Оценки', icon: GraduationCap },
   { id: 'homework', label: 'ДЗ', icon: CheckSquare },
+  { id: 'flashcards', label: 'Карточки', icon: Layers },
   { id: 'ai', label: 'ИИ-чат', icon: Bot },
 ];
 
@@ -132,6 +135,8 @@ export default function App() {
         return <Grades key={currentUser.id} />;
       case 'homework':
         return <Homework key={currentUser.id} onNavigate={handleNavigate} />;
+      case 'flashcards':
+        return <Flashcards key={currentUser.id} />;
       case 'ai':
         return <AiAssistant key={currentUser.id} />;
       default:

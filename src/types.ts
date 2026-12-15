@@ -6,6 +6,7 @@ export type PageId =
   | 'schedule'
   | 'grades'
   | 'homework'
+  |  'flashcards'
   | 'ai';
 
 export interface NavItem {
@@ -152,3 +153,52 @@ export type AiAction =
       lessonNumber: number;
       subjectName: string;
     };
+
+    export type AiProviderKind = 'cloudflare' | 'cohere' | 'gemini';
+
+export interface AiChatImagePreview {
+  previewUrl: string;
+  fileName?: string;
+}
+
+export interface AiChatMessageItem {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  images?: AiChatImagePreview[];
+  quiz?: AiQuizPayload;
+  appliedLogs?: string[];
+  createdAt: number;
+}
+
+export interface AiChatSession {
+  id: string;
+  title: string;
+  provider: AiProviderKind;
+  messages: AiChatMessageItem[];
+  updatedAt: number;
+}
+
+export interface AiQuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation?: string;
+}
+
+export interface AiQuizPayload {
+  title: string;
+  subjectName?: string;
+  questions: AiQuizQuestion[];
+}
+
+export interface FlashcardItem {
+  id: string;
+  front: string;
+  back: string;
+  subjectName: string;
+  source: 'manual' | 'quiz';
+  needsReview: boolean;
+  createdAt: number;
+}

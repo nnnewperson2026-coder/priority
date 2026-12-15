@@ -1,12 +1,19 @@
+import { supabase } from '../lib/supabase';
 import type {
   AiAction,
+  AiChatMessageItem,
+  AiChatSession,
+  AiProviderKind,
+  AiQuizPayload,
+  AiQuizQuestion,
+  FlashcardItem,
   GradeEntry,
   HomeworkItem,
   HomeworkPriority,
   WorkType,
 } from '../types';
 
-export type AiProviderId = 'cloudflare' | 'cohere' | 'gemini';
+export type AiProviderId = AiProviderKind;
 
 export interface AiProviderOption {
   id: AiProviderId;
@@ -16,12 +23,20 @@ export interface AiProviderOption {
   networkHint: string;
 }
 
+export interface AttachedImagePayload {
+  base64Data: string;
+  mimeType: string;
+  fileName?: string;
+}
+
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
 const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
 export const SELECTED_AI_PROVIDER_STORAGE_KEY = 'priority_ai_provider_v1';
+const CHAT_SESSIONS_STORAGE_PREFIX = 'priority_ai_sessions_v1_';
+const AI_CHATS_TABLE = 'ai_chat_sessions';
 const DATA_SYNC_EVENT = 'priority:data-updated';
 const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
 
@@ -54,8 +69,70 @@ const DAY_NAME_TO_JS_DAY: Record<string, number> = {
   Суббота: 6,
 };
 
+export const FLASHCARDS_STORAGE_KEY = 'priority_flashcards_rb_v1';
+
+export function loadFlashcardsFromStorage(): FlashcardItem[] {
+  try {
+    const raw = window.localStorage.getItem(FLASHCARDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is FlashcardItem =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as FlashcardItem).id === 'string' &&
+        typeof (item as FlashcardItem).front === 'string' &&
+        typeof (item as FlashcardItem).back === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveFlashcardsToStorage(cards: readonly FlashcardItem[]): void {
+  try {
+    window.localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(cards));
+    notifyDataUpdated();
+  } catch {
+    // ignore
+  }
+}
+
+export function addFlashcardsBatch(
+  newCards: Array<{
+    front: string;
+    back: string;
+    subjectName?: string;
+    source?: 'manual' | 'quiz';
+    needsReview?: boolean;
+  }>
+): FlashcardItem[] {
+  const existing = loadFlashcardsFromStorage();
+  const stamped = Date.now();
+  const created: FlashcardItem[] = newCards
+    .filter((c) => c.front.trim() && c.back.trim())
+    .map((c, idx) => ({
+      id: `fc-${stamped}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      front: c.front.trim(),
+      back: c.back.trim(),
+      subjectName: safeStr(c.subjectName).trim() || 'Общее',
+      source: c.source ?? 'quiz',
+      needsReview: c.needsReview ?? true,
+      createdAt: stamped + idx,
+    }));
+
+  const merged = [...created, ...existing];
+  saveFlashcardsToStorage(merged);
+  return created;
+}
+
 function safeStr(val: unknown): string {
   return typeof val === 'string' ? val : '';
+}
+
+function isProviderId(val: unknown): val is AiProviderId {
+  return val === 'cloudflare' || val === 'cohere' || val === 'gemini';
 }
 
 function unescapeEscapedNewlines(text: string): string {
@@ -146,7 +223,7 @@ export function getAvailableAiProviders(): AiProviderOption[] {
       label: 'Google Gemini',
       modelName: geminiModel,
       configured: Boolean(geminiKey),
-      networkHint: 'Требуется VPN',
+      networkHint: 'Поддерживает фото и конспекты (Требуется VPN)',
     },
   ];
 }
@@ -155,11 +232,7 @@ export function loadSelectedAiProvider(): AiProviderId {
   const providers = getAvailableAiProviders();
   try {
     const saved = window.localStorage.getItem(SELECTED_AI_PROVIDER_STORAGE_KEY);
-    if (
-      saved === 'cloudflare' ||
-      saved === 'cohere' ||
-      saved === 'gemini'
-    ) {
+    if (isProviderId(saved)) {
       return saved;
     }
   } catch {
@@ -173,6 +246,260 @@ export function loadSelectedAiProvider(): AiProviderId {
 export function saveSelectedAiProvider(provider: AiProviderId): void {
   try {
     window.localStorage.setItem(SELECTED_AI_PROVIDER_STORAGE_KEY, provider);
+  } catch {
+    // ignore
+  }
+}
+
+export function createDefaultWelcomeMessage(): AiChatMessageItem {
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    text: 'Закинь одно или несколько фото страниц параграфа для краткого пересказа, напиши оценки или ДЗ либо задай вопрос по теме.',
+    createdAt: Date.now(),
+  };
+}
+
+export function createNewAiChatSession(
+  provider: AiProviderId = loadSelectedAiProvider()
+): AiChatSession {
+  const now = Date.now();
+  return {
+    id: `chat-${now}-${Math.random().toString(36).slice(2, 7)}`,
+    title: 'Новый чат',
+    provider,
+    messages: [createDefaultWelcomeMessage()],
+    updatedAt: now,
+  };
+}
+
+export function deriveChatTitleFromMessages(
+  messages: readonly AiChatMessageItem[]
+): string {
+  const firstUserMsg = messages.find((m) => m.role === 'user');
+  if (!firstUserMsg) return 'Новый чат';
+  const clean = safeStr(firstUserMsg.text).replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Фото-разбор';
+  return clean.length > 36 ? `${clean.slice(0, 36).trim()}…` : clean;
+}
+
+function getSessionStorageKey(userId?: string | null): string {
+  return `${CHAT_SESSIONS_STORAGE_PREFIX}${userId || 'guest'}`;
+}
+
+function sanitizeMessages(raw: unknown): AiChatMessageItem[] {
+  if (!Array.isArray(raw)) return [createDefaultWelcomeMessage()];
+  const cleaned: AiChatMessageItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const role =
+      rec.role === 'user' ? 'user' : rec.role === 'assistant' ? 'assistant' : null;
+    const text = safeStr(rec.text);
+    if (!role || !text) continue;
+
+    const images = Array.isArray(rec.images)
+      ? rec.images
+          .map((img) => {
+            if (!img || typeof img !== 'object') return null;
+            const imgObj = img as Record<string, unknown>;
+            const previewUrl = safeStr(imgObj.previewUrl);
+            if (!previewUrl) return null;
+            return {
+              previewUrl,
+              fileName: safeStr(imgObj.fileName) || undefined,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : undefined;
+
+    const appliedLogs = Array.isArray(rec.appliedLogs)
+      ? rec.appliedLogs.map((l) => safeStr(l)).filter(Boolean)
+      : undefined;
+
+    cleaned.push({
+      id: safeStr(rec.id) || `msg-${Math.random().toString(36).slice(2, 8)}`,
+      role,
+      text,
+      images: images && images.length > 0 ? images : undefined,
+      appliedLogs: appliedLogs && appliedLogs.length > 0 ? appliedLogs : undefined,
+      createdAt:
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+          ? rec.createdAt
+          : Date.now(),
+    });
+  }
+  return cleaned.length > 0 ? cleaned : [createDefaultWelcomeMessage()];
+}
+
+function sanitizeSessions(raw: unknown): AiChatSession[] {
+  if (!Array.isArray(raw)) return [];
+  const defaultProvider = loadSelectedAiProvider();
+  const list: AiChatSession[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = safeStr(obj.id).trim();
+    if (!id) continue;
+    const messages = sanitizeMessages(obj.messages);
+    const provider = isProviderId(obj.provider) ? obj.provider : defaultProvider;
+    const updatedAt =
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+        ? obj.updatedAt
+        : Date.now();
+    const rawTitle = safeStr(obj.title).trim();
+    list.push({
+      id,
+      title: rawTitle || deriveChatTitleFromMessages(messages),
+      provider,
+      messages,
+      updatedAt,
+    });
+  }
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function loadLocalAiChatSessions(userId?: string | null): AiChatSession[] {
+  try {
+    const raw = window.localStorage.getItem(getSessionStorageKey(userId));
+    if (!raw) return [];
+    return sanitizeSessions(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAiChatSessions(
+  userId: string | null | undefined,
+  sessions: readonly AiChatSession[]
+): void {
+  try {
+    const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    window.localStorage.setItem(
+      getSessionStorageKey(userId),
+      JSON.stringify(sorted)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export async function resolveSupabaseUserId(
+  fallbackUserId?: string | null
+): Promise<string | null> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      if (!error && data.user?.id) {
+        return data.user.id;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return fallbackUserId || null;
+}
+
+export async function syncAiChatSessions(
+  userId: string | null | undefined,
+  localSessions: readonly AiChatSession[]
+): Promise<AiChatSession[]> {
+  saveLocalAiChatSessions(userId, localSessions);
+  if (!supabase || !userId) {
+    return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from(AI_CHATS_TABLE)
+      .select('id, title, provider, messages, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    const remoteSessions: AiChatSession[] = (Array.isArray(data) ? data : []).map(
+      (row) => {
+        const r = row as Record<string, unknown>;
+        const msgs = sanitizeMessages(r.messages);
+        const parsedTime =
+          typeof r.updated_at === 'string' ? Date.parse(r.updated_at) : NaN;
+        return {
+          id: safeStr(r.id),
+          title: safeStr(r.title).trim() || deriveChatTitleFromMessages(msgs),
+          provider: isProviderId(r.provider)
+            ? r.provider
+            : loadSelectedAiProvider(),
+          messages: msgs,
+          updatedAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
+        };
+      }
+    );
+
+    const mergedById = new Map<string, AiChatSession>();
+    for (const rem of remoteSessions) {
+      if (rem.id) mergedById.set(rem.id, rem);
+    }
+    for (const loc of localSessions) {
+      const existing = mergedById.get(loc.id);
+      if (!existing || loc.updatedAt > existing.updatedAt) {
+        mergedById.set(loc.id, loc);
+      }
+    }
+
+    const merged = Array.from(mergedById.values()).sort(
+      (a, b) => b.updatedAt - a.updatedAt
+    );
+    saveLocalAiChatSessions(userId, merged);
+
+    for (const loc of localSessions) {
+      const rem = remoteSessions.find((x) => x.id === loc.id);
+      if (!rem || loc.updatedAt > rem.updatedAt) {
+        void upsertAiChatSessionToSupabase(userId, loc);
+      }
+    }
+
+    return merged;
+  } catch {
+    return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+}
+
+export async function upsertAiChatSessionToSupabase(
+  userId: string | null | undefined,
+  session: AiChatSession
+): Promise<void> {
+  if (!supabase || !userId || !session.id) return;
+  try {
+    await supabase.from(AI_CHATS_TABLE).upsert(
+      {
+        id: session.id,
+        user_id: userId,
+        title: session.title,
+        provider: session.provider,
+        messages: session.messages,
+        updated_at: new Date(session.updatedAt).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export async function deleteAiChatSessionFromSupabase(
+  userId: string | null | undefined,
+  sessionId: string
+): Promise<void> {
+  if (!supabase || !userId || !sessionId) return;
+  try {
+    await supabase
+      .from(AI_CHATS_TABLE)
+      .delete()
+      .eq('id', sessionId)
+      .eq('user_id', userId);
   } catch {
     // ignore
   }
@@ -708,10 +1035,14 @@ function rescueActionsFromMalformedJson(raw: string): AiAction[] {
   return [];
 }
 
-function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } {
+function extractJsonBlock(text: string): {
+  reply: string;
+  actions: AiAction[];
+  quiz: AiQuizPayload | null;
+} {
   const trimmed = safeStr(text).trim();
   if (!trimmed) {
-    return { reply: '', actions: [] };
+    return { reply: '', actions: [], quiz: null };
   }
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch ? safeStr(fenceMatch[1]).trim() : trimmed;
@@ -720,14 +1051,20 @@ function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } 
     const parsed = JSON.parse(candidate) as {
       reply?: unknown;
       actions?: unknown;
+      quiz?: unknown;
     };
     if (parsed && typeof parsed === 'object') {
       const parsedReply = unescapeEscapedNewlines(safeStr(parsed.reply)).trim();
       const actions = Array.isArray(parsed.actions)
         ? (parsed.actions as AiAction[])
         : [];
-      if (parsedReply) {
-        return { reply: parsedReply, actions };
+      const quiz = sanitizeQuiz(parsed.quiz);
+      if (parsedReply || quiz) {
+        return {
+          reply: parsedReply || 'Тест готов — выбирай варианты и жми «Проверить».',
+          actions,
+          quiz,
+        };
       }
     }
   } catch {
@@ -737,12 +1074,13 @@ function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } 
   const rescuedReply = rescueReplyFromMalformedJson(candidate);
   const rescuedActions = rescueActionsFromMalformedJson(candidate);
   if (rescuedReply) {
-    return { reply: rescuedReply, actions: rescuedActions };
+    return { reply: rescuedReply, actions: rescuedActions, quiz: null };
   }
 
   return {
     reply: unescapeEscapedNewlines(trimmed),
     actions: rescuedActions,
+    quiz: null,
   };
 }
 
@@ -751,10 +1089,11 @@ function buildSystemInstruction(): string {
   return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
     'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
-    'Твоя задача: разбирать параграфы/темы без тупой зубрёжки, давать мини-тесты и карточки, расставлять приоритеты по баллам и целям, а также менять данные через actions.',
+    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), делать понятные выжимки, давать мини-тесты, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'Если ученик прикрепил одно или несколько фото параграфа, конспекта или задания: аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото).',
     'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
     '{"reply":"ответ пользователю на русском","actions":[...]}',
-    'В поле "reply" красиво оформляй разборы, списки и мини-тесты с переносами строк (\\n), чтобы каждый вопрос и вариант ответа шли с новой строки. Формулируй условия задач компактно и чётко (без лишней воды), чтобы весь ответ полностью помещался в лимит.',
+    'В поле "reply" красиво оформляй разборы, списки и мини-тесты с переносами строк (\\n), чтобы каждый пункт, вопрос и вариант ответа шли с новой строки. Формулируй компактно и по делу, чтобы весь ответ помещался в лимит.',
     'Допустимые элементы в "actions":',
     'Если ученик не указал конкретную дату сдачи ДЗ, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
     '- {"type":"add_grade","subjectName":"...","value":8,"workType":"Тест / диктант","comment":"...","date":"YYYY-MM-DD"}',
@@ -762,6 +1101,10 @@ function buildSystemInstruction(): string {
     '- {"type":"set_target_grade","subjectName":"опционально","targetGrade":8}',
     '- {"type":"set_schedule_lesson","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessonNumber":1,"subjectName":"..."}',
     '',
+    'ВАЖНО: Если ученик просит тест, мини-тест или проверку знаний — ОБЯЗАТЕЛЬНО верни структурированный объект "quiz" в JSON, а в "reply" напиши только 1 короткую фразу (например: "Тест готов — выбирай варианты ниже и жми Проверить ответы"), НЕ переписывай вопросы и варианты текстом в "reply":',
+    '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3","Вариант 4"],"correctIndex":0,"explanation":"Короткое пояснение"}]}',
+    'В "quiz": "correctIndex" — индекс правильного ответа (0, 1, 2...), "options" — массив из 2–4 строк.',
+    '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3"],"correctIndex":0,"explanation":"Пояснение почему так"}]}',
     'КОНТЕКСТ УЧЕНИКА:',
     contextText,
   ].join('\n');
@@ -885,15 +1228,42 @@ async function callCohereProvider(
 async function callGeminiProvider(
   userMessage: string,
   history: Array<{ role: 'user' | 'assistant'; text: string }>,
-  systemInstruction: string
+  systemInstruction: string,
+  images: readonly AttachedImagePayload[] = []
 ): Promise<string> {
   const apiKey = safeStr(import.meta.env.VITE_GEMINI_API_KEY).trim();
   if (!apiKey) {
-    throw new Error('Не задан VITE_GEMINI_API_KEY в .env.local.');
+    throw new Error(
+      'Для распознавания фото или работы через Google Gemini нужен VITE_GEMINI_API_KEY в .env.local.'
+    );
   }
 
   const model =
     safeStr(import.meta.env.VITE_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+
+  const validImages = images.filter(
+    (img) => Boolean(img && img.base64Data && img.mimeType)
+  );
+
+  const promptText =
+    safeStr(userMessage).trim() ||
+    (validImages.length > 1
+      ? `Распознай текст со всех прикреплённых фото (${validImages.length} шт.) по порядку и сделай понятный краткий пересказ параграфа.`
+      : 'Распознай текст с этого фото и сделай понятный краткий пересказ параграфа.');
+
+  const userParts: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: promptText }];
+
+  for (const img of validImages) {
+    userParts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.base64Data,
+      },
+    });
+  }
 
   const contents = [
     ...history.slice(-8).map((msg) => ({
@@ -902,7 +1272,7 @@ async function callGeminiProvider(
     })),
     {
       role: 'user',
-      parts: [{ text: safeStr(userMessage) }],
+      parts: userParts,
     },
   ];
 
@@ -920,7 +1290,7 @@ async function callGeminiProvider(
       contents,
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 1800,
+        maxOutputTokens: 2048,
         responseMimeType: 'application/json',
       },
     }),
@@ -946,26 +1316,99 @@ async function callGeminiProvider(
     .trim();
 }
 
+function sanitizeQuiz(raw: unknown): AiQuizPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+  const questions: AiQuizQuestion[] = [];
+
+  rawQuestions.forEach((q, idx) => {
+    if (!q || typeof q !== 'object') return;
+    const qr = q as Record<string, unknown>;
+    const questionText = safeStr(qr.question).trim();
+    const rawOptions = Array.isArray(qr.options) ? qr.options : [];
+    const options = rawOptions
+      .map((opt) => safeStr(opt).trim())
+      .filter(Boolean);
+
+    if (!questionText || options.length < 2) return;
+
+    const rawIdx = Number(qr.correctIndex);
+    let correctIndex = 0;
+    if (Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length) {
+      correctIndex = rawIdx;
+    } else if (typeof qr.correctIndex === 'string') {
+      const letterMap: Record<string, number> = {
+        а: 0,
+        a: 0,
+        б: 1,
+        b: 1,
+        в: 2,
+        c: 2,
+        г: 3,
+        d: 3,
+      };
+      const mapped = letterMap[qr.correctIndex.trim().toLowerCase()];
+      if (typeof mapped === 'number' && mapped < options.length) {
+        correctIndex = mapped;
+      }
+    }
+
+    questions.push({
+      id: safeStr(qr.id).trim() || `q-${idx + 1}`,
+      question: questionText,
+      options,
+      correctIndex,
+      explanation: safeStr(qr.explanation).trim() || undefined,
+    });
+  });
+
+  if (questions.length === 0) return null;
+
+  return {
+    title: safeStr(obj.title).trim() || 'Интерактивный тест',
+    subjectName: safeStr(obj.subjectName).trim() || undefined,
+    questions,
+  };
+}
+
 export async function sendAiMessage(
   userMessage: string,
   history: Array<{ role: 'user' | 'assistant'; text: string }>,
-  provider: AiProviderId = loadSelectedAiProvider()
-): Promise<{ reply: string; appliedLogs: string[] }> {
+  provider: AiProviderId = loadSelectedAiProvider(),
+  images: readonly AttachedImagePayload[] = []
+): Promise<{
+  reply: string;
+  appliedLogs: string[];
+  usedProvider: AiProviderId;
+  quiz?: AiQuizPayload | null;
+}> {
   const systemInstruction = buildSystemInstruction();
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const effectiveProvider: AiProviderId = hasImages ? 'gemini' : provider;
 
   const rawText =
-    provider === 'cloudflare'
+    effectiveProvider === 'cloudflare'
       ? await callCloudflareProvider(userMessage, history, systemInstruction)
-      : provider === 'cohere'
+      : effectiveProvider === 'cohere'
         ? await callCohereProvider(userMessage, history, systemInstruction)
-        : await callGeminiProvider(userMessage, history, systemInstruction);
+        : await callGeminiProvider(
+            userMessage,
+            history,
+            systemInstruction,
+            images
+          );
 
   if (!rawText) {
     throw new Error('Модель вернула пустой ответ.');
   }
 
-  const { reply, actions } = extractJsonBlock(rawText);
+  const { reply, actions, quiz } = extractJsonBlock(rawText);
   const appliedLogs = applyAiActions(actions);
-
-  return { reply, appliedLogs };
+  return {
+    reply,
+    appliedLogs,
+    usedProvider: effectiveProvider,
+    quiz,
+  };
 }
