@@ -1,0 +1,5 @@
+[[redirects]]
+  from = "/cf-ai/*"
+  to = "https://api.cloudflare.com/:splat"
+  status = 200
+  force = true
