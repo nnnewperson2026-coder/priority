@@ -524,6 +524,7 @@ export async function restoreSessionFromCloud(): Promise<AuthUser | null> {
   return profile;
 }
 
+
 export function exportUserSnapshot(user: AuthUser): string {
   return JSON.stringify(
     {
@@ -533,6 +534,8 @@ export function exportUserSnapshot(user: AuthUser): string {
       storage: collectAppStorageSnapshot(),
     },
     null,
+
+    
     2
   );
 }
