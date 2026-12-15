@@ -1255,7 +1255,10 @@ async function callCloudflareProvider(
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiToken}`,
+    },
     body: JSON.stringify({
       model,
       messages,
