@@ -29,12 +29,19 @@ export interface AttachedImagePayload {
   fileName?: string;
 }
 
+export interface AiHistoryTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  quiz?: AiQuizPayload | null;
+}
+
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
 const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
 export const SELECTED_AI_PROVIDER_STORAGE_KEY = 'priority_ai_provider_v1';
+const ACTIVE_USER_STORAGE_KEY = 'priority_active_user_v1';
 const CHAT_SESSIONS_STORAGE_PREFIX = 'priority_ai_sessions_v1_';
 const AI_CHATS_TABLE = 'ai_chat_sessions';
 const DATA_SYNC_EVENT = 'priority:data-updated';
@@ -46,7 +53,8 @@ const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 const COHERE_CHAT_COMPLETIONS_URL =
   'https://api.cohere.com/compatibility/v1/chat/completions';
-const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_API_BASE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/models';
 
 const BASE_DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница'];
 const ALL_DAYS = [...BASE_DAYS, 'Суббота'];
@@ -190,10 +198,25 @@ function notifyDataUpdated(): void {
   }
 }
 
+function readStudentDisplayName(): string | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { name?: unknown; username?: unknown };
+    const name = safeStr(parsed?.name).trim();
+    if (name) return name;
+    const nick = safeStr(parsed?.username).trim();
+    return nick || null;
+  } catch {
+    return null;
+  }
+}
+
 export function getAvailableAiProviders(): AiProviderOption[] {
   const cfAccountId = safeStr(import.meta.env.VITE_CF_ACCOUNT_ID).trim();
   const cfApiToken = safeStr(import.meta.env.VITE_CF_API_TOKEN).trim();
-  const cfModel = safeStr(import.meta.env.VITE_CF_AI_MODEL).trim() || DEFAULT_CF_MODEL;
+  const cfModel =
+    safeStr(import.meta.env.VITE_CF_AI_MODEL).trim() || DEFAULT_CF_MODEL;
 
   const cohereKey = safeStr(import.meta.env.VITE_COHERE_API_KEY).trim();
   const cohereModel =
@@ -317,11 +340,14 @@ function sanitizeMessages(raw: unknown): AiChatMessageItem[] {
       ? rec.appliedLogs.map((l) => safeStr(l)).filter(Boolean)
       : undefined;
 
+    const quiz = role === 'assistant' ? sanitizeQuiz(rec.quiz) : null;
+
     cleaned.push({
       id: safeStr(rec.id) || `msg-${Math.random().toString(36).slice(2, 8)}`,
       role,
       text,
       images: images && images.length > 0 ? images : undefined,
+      quiz: quiz ?? undefined,
       appliedLogs: appliedLogs && appliedLogs.length > 0 ? appliedLogs : undefined,
       createdAt:
         typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
@@ -890,7 +916,12 @@ export function applyAiActions(actions: readonly AiAction[]): string[] {
     if (action.type === 'set_schedule_lesson') {
       const dayName = normalizeDayName(action.day);
       const slotIdx = Number(action.lessonNumber) - 1;
-      if (dayName && Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < LESSONS_PER_DAY) {
+      if (
+        dayName &&
+        Number.isInteger(slotIdx) &&
+        slotIdx >= 0 &&
+        slotIdx < LESSONS_PER_DAY
+      ) {
         const subjTitle = safeStr(action.subjectName).trim();
         const matched = subjTitle
           ? matchSubject(subjTitle, subjectsObj.subjects).name
@@ -1084,16 +1115,94 @@ function extractJsonBlock(text: string): {
   };
 }
 
-function buildSystemInstruction(): string {
+function formatQuizForContext(quiz: AiQuizPayload): string {
+  const qs = quiz.questions
+    .map((q, idx) => {
+      const opts = q.options
+        .map((opt, oIdx) =>
+          oIdx === q.correctIndex ? `[ВЕРНЫЙ ОТВЕТ] ${opt}` : opt
+        )
+        .join(' | ');
+      const expl = q.explanation ? ` | Пояснение: ${q.explanation}` : '';
+      return `Вопрос ${idx + 1}: "${q.question}" -> Варианты: ${opts}${expl}`;
+    })
+    .join('\n');
+
+  return [
+    `[КОНТЕКСТ ТЕСТА ИЗ ЭТОГО ЧАТА]`,
+    `Название теста: "${quiz.title}"${quiz.subjectName ? ` (${quiz.subjectName})` : ''}`,
+    qs,
+    `[/КОНТЕКСТ ТЕСТА]`,
+  ].join('\n');
+}
+
+function prepareChatHistoryForModel(history: readonly AiHistoryTurn[]): {
+  memorySummary: string;
+  recentTurns: Array<{ role: 'user' | 'assistant'; content: string }>;
+} {
+  if (!Array.isArray(history) || history.length === 0) {
+    return { memorySummary: '', recentTurns: [] };
+  }
+
+  const recentCount = 10;
+  const older =
+    history.length > recentCount ? history.slice(0, -recentCount) : [];
+  const recent = history.slice(-recentCount);
+
+  let memorySummary = '';
+  if (older.length > 0) {
+    const lines = older.slice(-24).map((turn) => {
+      const who = turn.role === 'user' ? 'Ученик' : 'Ассистент';
+      const plain = safeStr(turn.text).replace(/\s+/g, ' ').trim();
+      const shortText =
+        plain.length > 130 ? `${plain.slice(0, 130).trim()}…` : plain;
+      const quizTag = turn.quiz
+        ? ` [тест: «${turn.quiz.title}», вопросов: ${turn.quiz.questions.length}]`
+        : '';
+      return `- ${who}: ${shortText}${quizTag}`;
+    });
+    memorySummary = `СЖАТАЯ ПАМЯТЬ РАННЕЙ ЧАСТИ БЕСЕДЫ:\n${lines.join('\n')}`;
+  }
+
+  const recentTurns = recent
+    .map((turn) => {
+      const base = safeStr(turn.text).trim();
+      const quizDetails =
+        turn.role === 'assistant' && turn.quiz
+          ? `\n${formatQuizForContext(turn.quiz)}`
+          : '';
+      return {
+        role: turn.role,
+        content: `${base}${quizDetails}`.trim(),
+      };
+    })
+    .filter((t) => Boolean(t.content));
+
+  return { memorySummary, recentTurns };
+}
+
+function buildSystemInstruction(memorySummary = ''): string {
   const contextText = buildStudentContextText();
+  const studentName = readStudentDisplayName();
+  const nameRule = studentName
+    ? `Имя ученика: "${studentName}". Обращайся к нему по имени "${studentName}" естественно и по-дружески (не в каждой строке подряд, но регулярно, особенно в приветствиях, разборах и обратной связи по тестам).`
+    : 'Обращайся к ученику на «ты» по-дружески и по делу.';
+
   return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
+    nameRule,
+    'Ты помнишь контекст этой беседы и все тесты, которые уже создавались в этом чате (вопросы, варианты, верные ответы и пояснения). Если ученик спрашивает, почему в тесте неправильно, просит разобрать конкретный вопрос или повторить тест — опирайся прямо на этот тест из истории.',
     'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
-    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), делать понятные выжимки, давать мини-тесты, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
     'Если ученик прикрепил одно или несколько фото параграфа, конспекта или задания: аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото).',
+    'ФОРМАТИРОВАНИЕ В "reply" (активно используй при объяснениях, разборах тестов и конспектах):',
+    '- Крупные заголовки разделов делай через "## Заголовок" или "### Подзаголовок".',
+    '- Важные слова и термины выделяй **жирным**, акценты — *курсивом*.',
+    '- Перечисления и пошаговые разборы делай списками ("1. ...", "2. ..." или "- ...").',
+    '- Правила, определения и важные выводы оформляй цитатами через "> ...".',
+    '- Код или шаблоны оформляй в блоках ```...```.',
     'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
     '{"reply":"ответ пользователю на русском","actions":[...]}',
-    'В поле "reply" красиво оформляй разборы, списки и мини-тесты с переносами строк (\\n), чтобы каждый пункт, вопрос и вариант ответа шли с новой строки. Формулируй компактно и по делу, чтобы весь ответ помещался в лимит.',
     'Допустимые элементы в "actions":',
     'Если ученик не указал конкретную дату сдачи ДЗ, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
     '- {"type":"add_grade","subjectName":"...","value":8,"workType":"Тест / диктант","comment":"...","date":"YYYY-MM-DD"}',
@@ -1104,15 +1213,17 @@ function buildSystemInstruction(): string {
     'ВАЖНО: Если ученик просит тест, мини-тест или проверку знаний — ОБЯЗАТЕЛЬНО верни структурированный объект "quiz" в JSON, а в "reply" напиши только 1 короткую фразу (например: "Тест готов — выбирай варианты ниже и жми Проверить ответы"), НЕ переписывай вопросы и варианты текстом в "reply":',
     '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3","Вариант 4"],"correctIndex":0,"explanation":"Короткое пояснение"}]}',
     'В "quiz": "correctIndex" — индекс правильного ответа (0, 1, 2...), "options" — массив из 2–4 строк.',
-    '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3"],"correctIndex":0,"explanation":"Пояснение почему так"}]}',
+    memorySummary ? `${memorySummary}\n` : '',
     'КОНТЕКСТ УЧЕНИКА:',
     contextText,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 async function callCloudflareProvider(
   userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  history: readonly AiHistoryTurn[],
   systemInstruction: string
 ): Promise<string> {
   const accountId = safeStr(import.meta.env.VITE_CF_ACCOUNT_ID).trim();
@@ -1127,11 +1238,13 @@ async function callCloudflareProvider(
   const model =
     safeStr(import.meta.env.VITE_CF_AI_MODEL).trim() || DEFAULT_CF_MODEL;
 
+  const { recentTurns } = prepareChatHistoryForModel(history);
+
   const messages = [
     { role: 'system', content: systemInstruction },
-    ...history.slice(-8).map((msg) => ({
+    ...recentTurns.map((msg) => ({
       role: msg.role === 'assistant' ? 'assistant' : 'user',
-      content: safeStr(msg.text),
+      content: msg.content,
     })),
     { role: 'user', content: safeStr(userMessage) },
   ];
@@ -1176,7 +1289,7 @@ async function callCloudflareProvider(
 
 async function callCohereProvider(
   userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  history: readonly AiHistoryTurn[],
   systemInstruction: string
 ): Promise<string> {
   const apiKey = safeStr(import.meta.env.VITE_COHERE_API_KEY).trim();
@@ -1187,11 +1300,13 @@ async function callCohereProvider(
   const model =
     safeStr(import.meta.env.VITE_COHERE_MODEL).trim() || DEFAULT_COHERE_MODEL;
 
+  const { recentTurns } = prepareChatHistoryForModel(history);
+
   const messages = [
     { role: 'system', content: systemInstruction },
-    ...history.slice(-8).map((msg) => ({
+    ...recentTurns.map((msg) => ({
       role: msg.role === 'assistant' ? 'assistant' : 'user',
-      content: safeStr(msg.text),
+      content: msg.content,
     })),
     { role: 'user', content: safeStr(userMessage) },
   ];
@@ -1227,7 +1342,7 @@ async function callCohereProvider(
 
 async function callGeminiProvider(
   userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  history: readonly AiHistoryTurn[],
   systemInstruction: string,
   images: readonly AttachedImagePayload[] = []
 ): Promise<string> {
@@ -1265,10 +1380,12 @@ async function callGeminiProvider(
     });
   }
 
+  const { recentTurns } = prepareChatHistoryForModel(history);
+
   const contents = [
-    ...history.slice(-8).map((msg) => ({
+    ...recentTurns.map((msg) => ({
       role: msg.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: safeStr(msg.text) }],
+      parts: [{ text: msg.content }],
     })),
     {
       role: 'user',
@@ -1374,7 +1491,7 @@ function sanitizeQuiz(raw: unknown): AiQuizPayload | null {
 
 export async function sendAiMessage(
   userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  history: readonly AiHistoryTurn[],
   provider: AiProviderId = loadSelectedAiProvider(),
   images: readonly AttachedImagePayload[] = []
 ): Promise<{
@@ -1383,7 +1500,8 @@ export async function sendAiMessage(
   usedProvider: AiProviderId;
   quiz?: AiQuizPayload | null;
 }> {
-  const systemInstruction = buildSystemInstruction();
+  const { memorySummary } = prepareChatHistoryForModel(history);
+  const systemInstruction = buildSystemInstruction(memorySummary);
   const hasImages = Array.isArray(images) && images.length > 0;
   const effectiveProvider: AiProviderId = hasImages ? 'gemini' : provider;
 

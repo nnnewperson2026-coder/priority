@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import {
   Bot,
   BookOpen,
@@ -40,11 +40,93 @@ const TOP_NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashb
   { id: 'ai', label: 'ИИ-чат', icon: Bot },
 ];
 
+const NAV_ORDER_STORAGE_PREFIX = 'priority_top_nav_order_v1_';
+
+function loadOrderedNavItems(userId?: string | null) {
+  try {
+    const raw = window.localStorage.getItem(
+      `${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`
+    );
+    if (!raw) return TOP_NAV_ITEMS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return TOP_NAV_ITEMS;
+
+    const mapById = new Map(TOP_NAV_ITEMS.map((item) => [item.id, item]));
+    const ordered: typeof TOP_NAV_ITEMS = [];
+
+    for (const id of parsed) {
+      if (typeof id === 'string') {
+        const found = mapById.get(id as PageId);
+        if (found && !ordered.some((x) => x.id === found.id)) {
+          ordered.push(found);
+        }
+      }
+    }
+
+    for (const item of TOP_NAV_ITEMS) {
+      if (!ordered.some((x) => x.id === item.id)) {
+        ordered.push(item);
+      }
+    }
+
+    return ordered;
+  } catch {
+    return TOP_NAV_ITEMS;
+  }
+}
+
+function saveOrderedNavItems(
+  userId: string | null | undefined,
+  items: readonly (typeof TOP_NAV_ITEMS)[number][]
+) {
+  try {
+    window.localStorage.setItem(
+      `${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`,
+      JSON.stringify(items.map((i) => i.id))
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getCachedActiveUser());
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [customNavOrder, setCustomNavOrder] = useState<{
+    userKey: string;
+    order: PageId[];
+  } | null>(null);
+  const [draggedId, setDraggedId] = useState<PageId | null>(null);
+  const [dragOverId, setDragOverId] = useState<PageId | null>(null);
+
+  const activeUserKey = currentUser?.id || 'guest';
+
+  const navItems = (() => {
+    const baseOrder =
+      customNavOrder && customNavOrder.userKey === activeUserKey
+        ? customNavOrder.order
+        : loadOrderedNavItems(currentUser?.id).map((item) => item.id);
+
+    const mapById = new Map(TOP_NAV_ITEMS.map((item) => [item.id, item]));
+    const ordered: typeof TOP_NAV_ITEMS = [];
+
+    for (const id of baseOrder) {
+      const found = mapById.get(id);
+      if (found && !ordered.some((x) => x.id === found.id)) {
+        ordered.push(found);
+      }
+    }
+
+    for (const item of TOP_NAV_ITEMS) {
+      if (!ordered.some((x) => x.id === item.id)) {
+        ordered.push(item);
+      }
+    }
+
+    return ordered;
+  })();
 
   useEffect(() => {
     let active = true;
@@ -98,6 +180,62 @@ export default function App() {
     setIsMenuOpen(false);
   };
 
+  const handleDragStart = (e: DragEvent<HTMLLIElement>, id: PageId) => {
+    setDraggedId(id);
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLLIElement>, targetId: PageId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverId !== targetId) {
+      setDragOverId(targetId);
+    }
+  };
+
+  const handleDropOnItem = (e: DragEvent<HTMLLIElement>, targetId: PageId) => {
+    e.preventDefault();
+    let sourceId = draggedId;
+    if (!sourceId) {
+      try {
+        const rawData = e.dataTransfer.getData('text/plain') as PageId;
+        if (TOP_NAV_ITEMS.some((x) => x.id === rawData)) {
+          sourceId = rawData;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    setDragOverId(null);
+    setDraggedId(null);
+
+    if (!sourceId || sourceId === targetId) return;
+
+    const fromIdx = navItems.findIndex((item) => item.id === sourceId);
+    const toIdx = navItems.findIndex((item) => item.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const updated = [...navItems];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    saveOrderedNavItems(currentUser?.id, updated);
+    setCustomNavOrder({
+      userKey: activeUserKey,
+      order: updated.map((item) => item.id),
+    });
+  };
+
+  const handleDragEnd = () => {
+    setDraggedId(null);
+    setDragOverId(null);
+  };
+
   const handleLogout = async () => {
     const latestUser = getCachedActiveUser() ?? currentUser;
     if (latestUser) {
@@ -146,7 +284,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white">
-      <nav className="relative z-40 flex items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/95 px-4 py-3.5 backdrop-blur md:px-8">
+      <nav className="sticky top-0 z-40 flex items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/95 px-4 py-3.5 backdrop-blur md:px-8">
         <button
           type="button"
           onClick={() => handleNavigate('dashboard')}
@@ -177,15 +315,33 @@ export default function App() {
               : ''
           }`}
         >
-          {TOP_NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
+            const isDraggingThis = draggedId === item.id;
+            const isDragTarget = dragOverId === item.id && draggedId !== item.id;
+
             return (
-              <li key={item.id} className="w-full min-[901px]:w-auto">
+              <li
+                key={item.id}
+                draggable
+                onDragStart={(e) => handleDragStart(e, item.id)}
+                onDragOver={(e) => handleDragOver(e, item.id)}
+                onDrop={(e) => handleDropOnItem(e, item.id)}
+                onDragEnd={handleDragEnd}
+                title="Перетащи, чтобы поменять местами"
+                className={`w-full min-[901px]:w-auto rounded-lg transition ${
+                  isDraggingThis ? 'opacity-50 scale-[0.98]' : ''
+                } ${
+                  isDragTarget
+                    ? 'ring-2 ring-emerald-400/70 bg-emerald-500/10'
+                    : ''
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`flex w-full items-center justify-center gap-2 border-b border-slate-800/70 px-4 py-3.5 text-sm font-medium transition min-[901px]:justify-start min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-3 min-[901px]:py-2 cursor-pointer ${
+                  className={`flex w-full items-center justify-center gap-2 border-b border-slate-800/70 px-4 py-3.5 text-sm font-medium transition min-[901px]:justify-start min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-3 min-[901px]:py-2 cursor-grab active:cursor-grabbing ${
                     isActive
                       ? 'bg-emerald-500/15 text-emerald-300'
                       : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'

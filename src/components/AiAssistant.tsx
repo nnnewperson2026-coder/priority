@@ -12,7 +12,7 @@ import {
   CheckCircle2,
   Copy,
   Cpu,
-  Flag,
+  Settings,
   History,
   ImagePlus,
   Layers,
@@ -75,6 +75,267 @@ function formatChatText(text: string): string {
     .replace(/\r\n/g, '\n')
     .replace(/\\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n');
+}
+
+function renderInlineFormatted(text: string) {
+  const tokenPattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|_[^_\n]+_)/g;
+  const parts = text.split(tokenPattern);
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded-md border border-slate-700/80 bg-slate-950 px-1.5 py-0.5 font-mono text-[12px] text-emerald-300"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+
+    if (
+      (part.startsWith('*') && part.endsWith('*') && part.length >= 3) ||
+      (part.startsWith('_') && part.endsWith('_') && part.length >= 3)
+    ) {
+      return (
+        <em key={idx} className="italic text-slate-200">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function CodeBlockWindow({ code, lang }: { code: string; lang: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="my-3 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950/95">
+      <div className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-400">
+        <span className="font-mono uppercase tracking-wider text-emerald-400/90">
+          {lang || 'код'}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopyCode()}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-400" />
+              <span className="text-emerald-300">Скопировано</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              <span>Копировать</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-emerald-100">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function FormattedAiText({ rawText }: { rawText: string }) {
+  const normalized = formatChatText(rawText);
+  const blocks = useMemo(() => {
+    const result: Array<
+      | { type: 'code'; lang: string; code: string }
+      | { type: 'text'; content: string }
+    > = [];
+    const codeRegex = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = codeRegex.exec(normalized)) !== null) {
+      if (match.index > lastIndex) {
+        result.push({
+          type: 'text',
+          content: normalized.slice(lastIndex, match.index),
+        });
+      }
+      result.push({
+        type: 'code',
+        lang: (match[1] || '').trim(),
+        code: (match[2] || '').replace(/\n+$/, ''),
+      });
+      lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < normalized.length) {
+      result.push({
+        type: 'text',
+        content: normalized.slice(lastIndex),
+      });
+    }
+
+    return result;
+  }, [normalized]);
+
+  return (
+    <div className="space-y-2.5 text-sm leading-relaxed">
+      {blocks.map((block, bIdx) => {
+        if (block.type === 'code') {
+          return (
+            <CodeBlockWindow
+              key={`code-${bIdx}`}
+              code={block.code}
+              lang={block.lang}
+            />
+          );
+        }
+
+        const lines = block.content.split('\n');
+        const elements: React.ReactNode[] = [];
+        let i = 0;
+
+        while (i < lines.length) {
+          const line = lines[i];
+          const trimmed = line.trim();
+
+          if (!trimmed) {
+            i += 1;
+            continue;
+          }
+
+          if (/^###\s+/.test(trimmed)) {
+            elements.push(
+              <h4
+                key={`h4-${bIdx}-${i}`}
+                className="pt-1 text-base font-bold text-white"
+              >
+                {renderInlineFormatted(trimmed.replace(/^###\s+/, ''))}
+              </h4>
+            );
+            i += 1;
+            continue;
+          }
+
+          if (/^##\s+/.test(trimmed)) {
+            elements.push(
+              <h3
+                key={`h3-${bIdx}-${i}`}
+                className="pt-1 text-lg font-bold text-emerald-200"
+              >
+                {renderInlineFormatted(trimmed.replace(/^##\s+/, ''))}
+              </h3>
+            );
+            i += 1;
+            continue;
+          }
+
+          if (/^#\s+/.test(trimmed)) {
+            elements.push(
+              <h2
+                key={`h2-${bIdx}-${i}`}
+                className="pt-1 text-xl font-bold text-white"
+              >
+                {renderInlineFormatted(trimmed.replace(/^#\s+/, ''))}
+              </h2>
+            );
+            i += 1;
+            continue;
+          }
+
+          if (/^>\s?/.test(trimmed)) {
+            const quoteLines: string[] = [];
+            while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+              quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+              i += 1;
+            }
+            elements.push(
+              <blockquote
+                key={`bq-${bIdx}-${i}`}
+                className="rounded-r-xl border-l-2 border-emerald-400/80 bg-slate-950/65 px-3.5 py-2 italic text-slate-200"
+              >
+                {quoteLines.map((ql, qIdx) => (
+                  <p key={qIdx}>{renderInlineFormatted(ql)}</p>
+                ))}
+              </blockquote>
+            );
+            continue;
+          }
+
+          if (/^\d+\.\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+              items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+              i += 1;
+            }
+            elements.push(
+              <ol
+                key={`ol-${bIdx}-${i}`}
+                className="list-decimal space-y-1 pl-5 text-slate-200"
+              >
+                {items.map((item, idx) => (
+                  <li key={idx}>{renderInlineFormatted(item)}</li>
+                ))}
+              </ol>
+            );
+            continue;
+          }
+
+          if (/^[-*•]\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+              items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
+              i += 1;
+            }
+            elements.push(
+              <ul
+                key={`ul-${bIdx}-${i}`}
+                className="list-disc space-y-1 pl-5 text-slate-200"
+              >
+                {items.map((item, idx) => (
+                  <li key={idx}>{renderInlineFormatted(item)}</li>
+                ))}
+              </ul>
+            );
+            continue;
+          }
+
+          elements.push(
+            <p key={`p-${bIdx}-${i}`} className="whitespace-pre-line">
+              {renderInlineFormatted(line)}
+            </p>
+          );
+          i += 1;
+        }
+
+        return (
+          <div key={`txt-${bIdx}`} className="space-y-2">
+            {elements}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function buildSmartAutoTitle(
@@ -418,6 +679,7 @@ export default function AiAssistant() {
   ) => {
     saveSelectedAiProvider(nextProvider);
     setError(null);
+    setSettingsOpen(false);
 
     if (!activeSession) return;
     const updatedSession: AiChatSession = {
@@ -438,6 +700,7 @@ export default function AiAssistant() {
     setActiveSessionId(fresh.id);
     setEditingChatId(null);
     setConfirmDeleteChatId(null);
+    setSettingsOpen(false);
     setAttachments([]);
     setInput('');
     setError(null);
@@ -654,7 +917,11 @@ export default function AiAssistant() {
 
       const result = await sendAiMessage(
         displayUserText,
-        messagesWithUser.map((m) => ({ role: m.role, text: m.text })),
+        messagesWithUser.map((m) => ({
+          role: m.role,
+          text: m.text,
+          quiz: m.quiz ?? null,
+        })),
         baseSession.provider,
         payloadImages
       );
@@ -759,7 +1026,7 @@ export default function AiAssistant() {
                   : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
               }`}
             >
-              <Flag className="h-4 w-4" />
+              <Settings className="h-4 w-4" />
             </button>
 
             {settingsOpen && (
@@ -1022,9 +1289,13 @@ export default function AiAssistant() {
                     </div>
                   )}
 
-                  <p className="whitespace-pre-wrap">
-                    {formatChatText(msg.text)}
-                  </p>
+                  {msg.role === 'assistant' ? (
+                    <FormattedAiText rawText={msg.text} />
+                  ) : (
+                    <p className="whitespace-pre-wrap">
+                      {formatChatText(msg.text)}
+                    </p>
+                  )}
 
                   {msg.role === 'assistant' && msg.quiz && (
                     <InteractiveQuizBlock
