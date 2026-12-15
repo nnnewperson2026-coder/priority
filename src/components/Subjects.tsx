@@ -90,14 +90,18 @@ function parseGrade1to10OrNull(raw: string): number | null {
 function roundRb(value: number): number {
   const floor = Math.floor(value);
   const fraction = value - floor;
-  return fraction >= 0.5 - 1e-9 ? clampGrade1to10(floor + 1) : clampGrade1to10(floor);
+  return fraction >= 0.5 - 1e-9
+    ? clampGrade1to10(floor + 1)
+    : clampGrade1to10(floor);
 }
 
 function calcAverageRounded(values: readonly number[]): {
   exact: number | null;
   rounded: number | null;
 } {
-  const valid = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const valid = values.filter(
+    (v) => typeof v === 'number' && Number.isFinite(v)
+  );
   if (valid.length === 0) return { exact: null, rounded: null };
   const avg = valid.reduce((acc, cur) => acc + cur, 0) / valid.length;
   return {
@@ -137,7 +141,9 @@ function normalizeCompletedQuarters(raw: unknown): QuarterNumber[] {
   return ordered;
 }
 
-function getNextActiveQuarter(completed: readonly QuarterNumber[]): QuarterNumber | null {
+function getNextActiveQuarter(
+  completed: readonly QuarterNumber[]
+): QuarterNumber | null {
   for (const q of ALL_QUARTERS) {
     if (!completed.includes(q)) {
       return q;
@@ -219,7 +225,8 @@ function loadSubjectsFromStorage(): SubjectsStorageData {
       const targetGrade =
         item.targetGrade === null
           ? null
-          : typeof item.targetGrade === 'number' && Number.isFinite(item.targetGrade)
+          : typeof item.targetGrade === 'number' &&
+              Number.isFinite(item.targetGrade)
             ? clampGrade1to10(item.targetGrade)
             : 8;
 
@@ -367,7 +374,9 @@ function readLiveSummaryFromStorage(): LiveStorageSummary {
   const targetAverage =
     targetVals.length > 0
       ? Number(
-          (targetVals.reduce((acc, v) => acc + v, 0) / targetVals.length).toFixed(2)
+          (targetVals.reduce((acc, v) => acc + v, 0) / targetVals.length).toFixed(
+            2
+          )
         )
       : null;
 
@@ -375,7 +384,7 @@ function readLiveSummaryFromStorage(): LiveStorageSummary {
     ? Number(
         (yearVals.reduce((acc, v) => acc + v, 0) / yearVals.length).toFixed(2)
       )
-    : currentQuarterAvg ?? null;
+    : (currentQuarterAvg ?? null);
 
   return {
     currentGradesCount,
@@ -400,7 +409,10 @@ function loadArchiveFromStorage(): ArchivedGradeEntry[] {
       if (typeof item !== 'object' || item === null) continue;
       const obj = item as Record<string, unknown>;
       const qNum =
-        obj.quarter === 1 || obj.quarter === 2 || obj.quarter === 3 || obj.quarter === 4
+        obj.quarter === 1 ||
+        obj.quarter === 2 ||
+        obj.quarter === 3 ||
+        obj.quarter === 4
           ? obj.quarter
           : null;
       const val =
@@ -518,6 +530,8 @@ export default function Subjects() {
   );
 
   const [isConfirmCloseOpen, setIsConfirmCloseOpen] = useState<boolean>(false);
+  const [isConfirmDeleteAllOpen, setIsConfirmDeleteAllOpen] =
+    useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [newSubjectName, setNewSubjectName] = useState<string>('');
@@ -649,17 +663,13 @@ export default function Subjects() {
     setYearCalculated(false);
     setSubjects(createDefaultSubjects());
     setIsConfirmCloseOpen(false);
+    setIsConfirmDeleteAllOpen(false);
     setStatusMessage(
       'Список сброшен к 16 предметам, прогресс четвертей начат с 1-й четверти.'
     );
   };
 
-  const handleDeleteAllData = () => {
-    const confirmed = window.confirm(
-      'Удалить вообще все данные? Сольются все предметы, четверти, годовые баллы, текущие оценки и весь архив прошлых четвертей.'
-    );
-    if (!confirmed) return;
-
+  const handleConfirmDeleteAllData = () => {
     try {
       window.localStorage.removeItem(SUBJECTS_STORAGE_KEY);
       window.localStorage.removeItem(GRADES_STORAGE_KEY);
@@ -675,6 +685,7 @@ export default function Subjects() {
     setRawCurrentGrades([]);
     setArchivedCount(0);
     setIsConfirmCloseOpen(false);
+    setIsConfirmDeleteAllOpen(false);
     setStatusMessage(
       'Все данные удалены: четверти, годовые оценки, текущие отметки и архив очищены.'
     );
@@ -747,7 +758,10 @@ export default function Subjects() {
       });
     });
 
-    const nextCompleted: QuarterNumber[] = [...completedQuarters, quarterToClose];
+    const nextCompleted: QuarterNumber[] = [
+      ...completedQuarters,
+      quarterToClose,
+    ];
     const existingArchive = loadArchiveFromStorage();
     const nextArchive =
       newArchivedEntries.length > 0
@@ -844,7 +858,13 @@ export default function Subjects() {
       currentGradesTotal: rawCurrentGrades.length,
       archivedCount,
     };
-  }, [subjects, yearCalculated, desiredAverage, rawCurrentGrades.length, archivedCount]);
+  }, [
+    subjects,
+    yearCalculated,
+    desiredAverage,
+    rawCurrentGrades.length,
+    archivedCount,
+  ]);
 
   const quarterAverages = useMemo(() => {
     return ALL_QUARTERS.map((qNum) => {
@@ -866,9 +886,8 @@ export default function Subjects() {
     });
   }, [subjects]);
 
-  const [liveStorageSummary, setLiveStorageSummary] = useState<LiveStorageSummary>(() =>
-    readLiveSummaryFromStorage()
-  );
+  const [liveStorageSummary, setLiveStorageSummary] =
+    useState<LiveStorageSummary>(() => readLiveSummaryFromStorage());
 
   useEffect(() => {
     const syncSummary = () => {
@@ -899,46 +918,82 @@ export default function Subjects() {
     liveDiffFromDesired !== null && liveDiffFromDesired >= 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 pl-14 sm:pl-16 md:flex-row md:items-end md:pl-0">
-        <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
-            <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Школьная система РБ • Четверти 1–4 и годовой балл</span>
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex flex-col justify-between gap-3.5 pl-14 sm:gap-4 sm:pl-16 md:flex-row md:items-end md:pl-0">
+        <div className="min-w-0">
+          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-[11px] text-slate-300 sm:text-xs">
+            <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span className="truncate">
+              Школьная система РБ • Четверти 1–4 и годовой балл
+            </span>
           </div>
           <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
             Предметы
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Последовательное закрытие четвертей по оценкам из «Оценок» и расчёт года после 4-й четверти
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            Последовательное закрытие четвертей по оценкам из «Оценок» и расчёт
+            года после 4-й четверти
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center md:self-auto">
           <button
             type="button"
             onClick={handleResetToDefault}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
+            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
             title="Сбросить предметы и прогресс четвертей"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>Сбросить к стандарту (16)</span>
           </button>
 
           <button
             type="button"
-            onClick={handleDeleteAllData}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2 text-xs font-medium text-rose-300 transition-colors hover:border-rose-500/60 hover:bg-rose-950/50 hover:text-rose-200"
+            onClick={() => {
+              setIsConfirmDeleteAllOpen((prev) => !prev);
+              setIsConfirmCloseOpen(false);
+            }}
+            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2 text-xs font-medium text-rose-300 transition-colors hover:border-rose-500/60 hover:bg-rose-950/50 hover:text-rose-200"
             title="Полностью очистить текущие оценки, четверти и архив"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
             <span>Удалить все данные</span>
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      {isConfirmDeleteAllOpen && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/25 p-4 sm:flex-row sm:items-center">
+          <div className="space-y-1 text-xs text-rose-100">
+            <div className="font-semibold text-rose-300">
+              Подтвердите полное удаление данных
+            </div>
+            <p className="text-rose-200/85">
+              Сбросятся все предметы, четверти, годовые баллы, текущие оценки и
+              весь архив прошлых четвертей.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsConfirmDeleteAllOpen(false)}
+              className="min-h-[38px] flex-1 cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:text-white sm:flex-initial"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDeleteAllData}
+              className="min-h-[38px] flex-1 cursor-pointer rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 sm:flex-initial"
+            >
+              Удалить всё
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-3">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Желаемый средний балл
@@ -954,7 +1009,7 @@ export default function Subjects() {
               value={desiredAverage}
               onChange={(e) => handleDesiredAverageChange(e.target.value)}
               aria-label="Желаемый средний балл"
-              className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xl font-bold text-white outline-none transition focus:border-emerald-500"
+              className="h-11 w-28 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xl font-bold text-white outline-none transition focus:border-emerald-500"
             />
             <span className="text-xs text-slate-400">из 10.0 (шаг 0.1)</span>
           </div>
@@ -971,7 +1026,7 @@ export default function Subjects() {
           />
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Текущий Средний балл
@@ -979,14 +1034,14 @@ export default function Subjects() {
           </div>
 
           <div className="mt-3 flex items-baseline gap-3">
-            <span className="text-3xl font-bold text-white">
+            <span className="text-2xl font-bold text-white sm:text-3xl">
               {liveStorageSummary.calculatedAverage !== null
                 ? liveStorageSummary.calculatedAverage.toFixed(2)
                 : '—'}
             </span>
           </div>
 
-          <p className="mt-2 text-xs text-slate-400">
+          <p className="mt-2 text-xs leading-5 text-slate-400">
             {liveStorageSummary.currentGradesCount === 0 &&
             liveStorageSummary.archivedGradesCount === 0 &&
             !liveStorageSummary.hasCalculatedYearGrades
@@ -996,7 +1051,7 @@ export default function Subjects() {
         </div>
 
         <div
-          className={`rounded-2xl border p-5 ${
+          className={`rounded-2xl border p-4 sm:p-5 ${
             liveDiffFromDesired === null
               ? 'border-slate-800 bg-slate-900/60'
               : isLiveMeetingDesired
@@ -1010,9 +1065,9 @@ export default function Subjects() {
             </span>
             {liveDiffFromDesired !== null &&
               (isLiveMeetingDesired ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               ) : (
-                <AlertTriangle className="h-4 w-4 text-amber-400" />
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
               ))}
           </div>
 
@@ -1023,7 +1078,7 @@ export default function Subjects() {
           ) : (
             <>
               <div
-                className={`mt-3 text-xl font-bold ${
+                className={`mt-3 text-lg font-bold sm:text-xl ${
                   isLiveMeetingDesired ? 'text-emerald-300' : 'text-amber-300'
                 }`}
               >
@@ -1031,7 +1086,7 @@ export default function Subjects() {
                   ? `Выше цели на +${Math.abs(liveDiffFromDesired).toFixed(2)}`
                   : `Ниже цели на ${Math.abs(liveDiffFromDesired).toFixed(2)}`}
               </div>
-              <p className="mt-2 text-xs text-slate-400">
+              <p className="mt-2 text-xs leading-5 text-slate-400">
                 {isLiveMeetingDesired
                   ? `Текущий балл ${effectiveCurrentAvg?.toFixed(2)} выше желаемого ${effectiveDesiredAvg.toFixed(1)}.`
                   : `Чтобы выйти на ${effectiveDesiredAvg.toFixed(1)}, нужно подтянуть оценки.`}
@@ -1041,11 +1096,11 @@ export default function Subjects() {
         </div>
       </div>
 
-      <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
         <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-              <Flag className="h-3.5 w-3.5" />
+              <Flag className="h-3.5 w-3.5 shrink-0" />
               <span>Порядок закрытия четвертей: 1 → 2 → 3 → 4</span>
             </div>
             <h2 className="text-base font-semibold text-white">
@@ -1053,13 +1108,14 @@ export default function Subjects() {
                 ? `Текущая активная четверть: ${activeQuarter}-я`
                 : 'Все 4 четверти завершены'}
             </h2>
-            <p className="text-xs text-slate-400">
-              Закрытые четверти блокируются. При завершении активной четверти оценки переносятся в
-              архив раздела «Оценки», а текущие оценки очищаются.
+            <p className="text-xs leading-5 text-slate-400">
+              Закрытые четверти блокируются. При завершении активной четверти
+              оценки переносятся в архив раздела «Оценки», а текущие оценки
+              очищаются.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             {ALL_QUARTERS.map((qNum) => {
               const isCompleted = completedQuarters.includes(qNum);
               const isCurrentActive = activeQuarter === qNum;
@@ -1072,9 +1128,9 @@ export default function Subjects() {
                     disabled
                     aria-disabled="true"
                     title={`${qNum}-я четверть уже завершена и заблокирована`}
-                    className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/50 px-3.5 py-2 text-xs font-medium text-slate-500 opacity-75"
+                    className="inline-flex min-h-[40px] cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs font-medium text-slate-500 opacity-75 sm:px-3.5"
                   >
-                    <Lock className="h-3.5 w-3.5 text-slate-500" />
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                     <span>{qNum} четв. закрыта</span>
                   </button>
                 );
@@ -1085,10 +1141,13 @@ export default function Subjects() {
                   <button
                     key={qNum}
                     type="button"
-                    onClick={() => setIsConfirmCloseOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                    onClick={() => {
+                      setIsConfirmCloseOpen((prev) => !prev);
+                      setIsConfirmDeleteAllOpen(false);
+                    }}
+                    className="col-span-2 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:col-span-1"
                   >
-                    <Flag className="h-3.5 w-3.5" />
+                    <Flag className="h-3.5 w-3.5 shrink-0" />
                     <span>Завершить {qNum}-ю четверть</span>
                   </button>
                 );
@@ -1101,7 +1160,7 @@ export default function Subjects() {
                   disabled
                   aria-disabled="true"
                   title={`Сначала завершите предыдущие четверти до ${qNum}-й`}
-                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-xs font-medium text-slate-600"
+                  className="inline-flex min-h-[40px] cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-xs font-medium text-slate-600"
                 >
                   <span>{qNum} четв.</span>
                 </button>
@@ -1118,13 +1177,13 @@ export default function Subjects() {
                   ? 'Рассчитать итоговый годовой балл по всем 4 четвертям'
                   : 'Доступно только после завершения всех 4 четвертей'
               }
-              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+              className={`col-span-2 inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:col-span-1 ${
                 allFourQuartersCompleted
-                  ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                  ? 'cursor-pointer border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                   : 'cursor-not-allowed border-slate-800 bg-slate-950/60 text-slate-600'
               }`}
             >
-              <Calculator className="h-3.5 w-3.5" />
+              <Calculator className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {yearCalculated
                   ? 'Пересчитать годовой балл'
@@ -1136,16 +1195,17 @@ export default function Subjects() {
 
         {isConfirmCloseOpen && activeQuarter !== null && (
           <div className="flex flex-col justify-between gap-4 rounded-xl border border-amber-500/35 bg-amber-950/20 p-4 sm:flex-row sm:items-center">
-            <div className="space-y-1 text-xs text-slate-200">
+            <div className="space-y-1 text-xs leading-5 text-slate-200">
               <div className="font-semibold text-amber-300">
                 Подтвердите закрытие {activeQuarter}-й четверти
               </div>
               <p className="text-slate-300">
                 Четвертная оценка запишется в столбец{' '}
                 <strong>«{activeQuarter} четв.»</strong>, текущие оценки (
-                <strong>{stats.currentGradesTotal} шт.</strong>) перейдут в архив{' '}
-                {activeQuarter}-й четверти во вкладке «Оценки», а список текущих оценок очистится.
-                Повторно закрыть {activeQuarter}-ю четверть будет нельзя.
+                <strong>{stats.currentGradesTotal} шт.</strong>) перейдут в
+                архив {activeQuarter}-й четверти во вкладке «Оценки», а список
+                текущих оценок очистится. Повторно закрыть {activeQuarter}-ю
+                четверть будет нельзя.
               </p>
             </div>
 
@@ -1153,14 +1213,14 @@ export default function Subjects() {
               <button
                 type="button"
                 onClick={() => setIsConfirmCloseOpen(false)}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:text-white"
+                className="min-h-[40px] flex-1 cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:text-white sm:flex-initial"
               >
                 Отмена
               </button>
               <button
                 type="button"
                 onClick={handleConfirmCloseActiveQuarter}
-                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                className="min-h-[40px] flex-1 cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:flex-initial"
               >
                 Подтвердить завершение
               </button>
@@ -1169,7 +1229,7 @@ export default function Subjects() {
         )}
 
         {statusMessage && (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-200">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2.5 text-xs leading-5 text-emerald-200">
             {statusMessage}
           </div>
         )}
@@ -1192,11 +1252,11 @@ export default function Subjects() {
             value={newSubjectName}
             onChange={(e) => setNewSubjectName(e.target.value)}
             placeholder="Например: Черчение или Трудовое обучение"
-            className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500"
+            className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500"
           />
         </div>
 
-        <div className="w-full sm:w-36">
+        <div className="w-full sm:w-32">
           <label
             htmlFor="new-subject-target"
             className="block text-xs font-medium text-slate-400"
@@ -1211,13 +1271,13 @@ export default function Subjects() {
             step={1}
             value={newSubjectTarget}
             onChange={(e) => setNewSubjectTarget(e.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none transition focus:border-emerald-500"
+            className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm text-white outline-none transition focus:border-emerald-500"
           />
         </div>
 
         <button
           type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500"
+          className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-500"
         >
           <Plus className="h-4 w-4" />
           <span>Добавить</span>
@@ -1225,29 +1285,42 @@ export default function Subjects() {
       </form>
 
       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
-        <div className="border-b border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs text-slate-400">
-          Четверти <strong className="text-slate-200">1–4 четв.</strong> не вводятся вручную:
-          в активной четверти виден живой расчёт по текущим оценкам из «Оценок», а фиксируется он
-          при завершении четверти. Поле <strong className="text-slate-200">«Год»</strong>{' '}
-          появляется только после закрытия всех 4 четвертей и расчёта года.
+        <div className="border-b border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs leading-5 text-slate-400">
+          Четверти <strong className="text-slate-200">1–4 четв.</strong> не
+          вводятся вручную: в активной четверти виден живой расчёт по текущим
+          оценкам из «Оценок», а фиксируется он при завершении четверти. Поле{' '}
+          <strong className="text-slate-200">«Год»</strong> появляется только
+          после закрытия всех 4 четвертей и расчёта года.
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[640px] border-collapse text-left text-xs sm:min-w-[780px] sm:text-sm">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-900/90 text-xs uppercase tracking-wider text-slate-400">
-                <th className="sticky left-0 z-10 bg-slate-900 px-4 py-3.5 font-semibold text-slate-200">
+              <tr className="border-b border-slate-800 bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400 sm:text-xs">
+                <th className="sticky left-0 z-10 bg-slate-900 px-3 py-3 font-semibold text-slate-200 sm:px-4 sm:py-3.5">
                   Предмет
                 </th>
-                <th className="px-2.5 py-3.5 text-center font-medium">1 четв.</th>
-                <th className="px-2.5 py-3.5 text-center font-medium">2 четв.</th>
-                <th className="px-2.5 py-3.5 text-center font-medium">3 четв.</th>
-                <th className="px-2.5 py-3.5 text-center font-medium">4 четв.</th>
-                <th className="px-2.5 py-3.5 text-center font-medium">Год</th>
-                <th className="px-2.5 py-3.5 text-center font-medium text-emerald-300">
+                <th className="px-1.5 py-3 text-center font-medium sm:px-2.5 sm:py-3.5">
+                  1 четв.
+                </th>
+                <th className="px-1.5 py-3 text-center font-medium sm:px-2.5 sm:py-3.5">
+                  2 четв.
+                </th>
+                <th className="px-1.5 py-3 text-center font-medium sm:px-2.5 sm:py-3.5">
+                  3 четв.
+                </th>
+                <th className="px-1.5 py-3 text-center font-medium sm:px-2.5 sm:py-3.5">
+                  4 четв.
+                </th>
+                <th className="px-1.5 py-3 text-center font-medium sm:px-2.5 sm:py-3.5">
+                  Год
+                </th>
+                <th className="px-1.5 py-3 text-center font-medium text-emerald-300 sm:px-2.5 sm:py-3.5">
                   Цель
                 </th>
-                <th className="px-3 py-3.5 text-right font-medium">Действия</th>
+                <th className="px-2 py-3 text-right font-medium sm:px-3 sm:py-3.5">
+                  Действия
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
@@ -1264,9 +1337,9 @@ export default function Subjects() {
                     key={subject.id}
                     className="transition-colors hover:bg-slate-800/30"
                   >
-                    <td className="sticky left-0 z-10 bg-slate-900/95 px-4 py-3 font-medium text-white backdrop-blur">
+                    <td className="sticky left-0 z-10 bg-slate-900/95 px-3 py-2.5 font-medium text-white backdrop-blur sm:px-4 sm:py-3">
                       <div
-                        className="max-w-[230px] truncate"
+                        className="max-w-[140px] truncate sm:max-w-[230px]"
                         title={subject.name}
                       >
                         {subject.name}
@@ -1274,10 +1347,10 @@ export default function Subjects() {
                       {activeQuarter !== null &&
                         currentQuarterCalc.rounded !== null && (
                           <div
-                            className="mt-0.5 text-[11px] text-emerald-300/90"
+                            className="mt-0.5 text-[10px] text-emerald-300/90 sm:text-[11px]"
                             title={`Среднее текущих оценок: ${currentQuarterCalc.exact?.toFixed(2)} (${subjCurrentGrades.join(', ')})`}
                           >
-                            Активная {activeQuarter} четв.:{' '}
+                            Тек. {activeQuarter} четв.:{' '}
                             <strong>{currentQuarterCalc.rounded}</strong> (
                             {currentQuarterCalc.exact?.toFixed(2)})
                           </div>
@@ -1310,10 +1383,13 @@ export default function Subjects() {
                           : `${qNum}-я четверть ещё не завершена`;
 
                       return (
-                        <td key={qNum} className="px-2 py-2.5 text-center">
+                        <td
+                          key={qNum}
+                          className="px-1 py-2 text-center sm:px-2 sm:py-2.5"
+                        >
                           <div
                             title={tooltipText}
-                            className={`mx-auto inline-flex h-9 w-14 flex-col items-center justify-center rounded-lg border text-sm font-semibold select-none ${
+                            className={`mx-auto inline-flex h-9 w-11 flex-col items-center justify-center rounded-lg border text-xs font-semibold select-none sm:w-14 sm:text-sm ${
                               isClosed
                                 ? savedQuarterVal !== null
                                   ? 'border-slate-700 bg-slate-950 text-white'
@@ -1334,7 +1410,7 @@ export default function Subjects() {
                       );
                     })}
 
-                    <td className="px-2 py-2.5 text-center">
+                    <td className="px-1 py-2 text-center sm:px-2 sm:py-2.5">
                       <div
                         title={
                           allFourQuartersCompleted
@@ -1343,17 +1419,19 @@ export default function Subjects() {
                               : 'Нажмите «Подсчитать годовой балл» выше'
                             : 'Годовой балл доступен только после завершения всех 4 четвертей'
                         }
-                        className={`mx-auto inline-flex h-9 w-14 items-center justify-center rounded-lg border text-sm font-bold select-none ${
+                        className={`mx-auto inline-flex h-9 w-11 items-center justify-center rounded-lg border text-xs font-bold select-none sm:w-14 sm:text-sm ${
                           displayedYearGrade !== null
                             ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
                             : 'border-slate-800/70 bg-slate-950/40 text-slate-600'
                         }`}
                       >
-                        {displayedYearGrade !== null ? displayedYearGrade : '—'}
+                        {displayedYearGrade !== null
+                          ? displayedYearGrade
+                          : '—'}
                       </div>
                     </td>
 
-                    <td className="px-2 py-2.5 text-center">
+                    <td className="px-1 py-2 text-center sm:px-2 sm:py-2.5">
                       <input
                         type="number"
                         min={1}
@@ -1365,17 +1443,17 @@ export default function Subjects() {
                         }
                         placeholder="—"
                         aria-label={`${subject.name}, Цель`}
-                        className="w-14 rounded-lg border border-emerald-500/30 bg-slate-950 px-2 py-1.5 text-center text-sm font-semibold text-emerald-200 placeholder-slate-600 outline-none transition focus:border-emerald-400"
+                        className="h-9 w-12 rounded-lg border border-emerald-500/30 bg-slate-950 px-1.5 text-center text-xs font-semibold text-emerald-200 placeholder-slate-600 outline-none transition focus:border-emerald-400 sm:w-14 sm:px-2 sm:text-sm"
                       />
                     </td>
 
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-1.5 py-2 text-right sm:px-3 sm:py-2.5">
                       <button
                         type="button"
                         onClick={() => handleDeleteSubject(subject.id)}
                         aria-label={`Удалить ${subject.name}`}
                         title="Удалить предмет"
-                        className="inline-flex rounded-lg p-2 text-slate-400 transition-colors hover:bg-rose-950/40 hover:text-rose-300"
+                        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-950/40 hover:text-rose-300"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -1388,22 +1466,26 @@ export default function Subjects() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <div className="mb-3 flex items-center justify-between">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
+        <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
             Средний балл по четвертям
           </h2>
-          <span className="text-xs text-slate-500">По предметам с оценкой в четверти</span>
+          <span className="text-xs text-slate-500">
+            По предметам с оценкой в четверти
+          </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
           {quarterAverages.map((item) => (
             <div
               key={item.quarter}
-              className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-3 sm:px-4"
             >
-              <div className="text-xs text-slate-400">{item.quarter} четверть</div>
-              <div className="mt-1 text-xl font-bold text-emerald-300">
+              <div className="text-xs text-slate-400">
+                {item.quarter} четверть
+              </div>
+              <div className="mt-1 text-lg font-bold text-emerald-300 sm:text-xl">
                 {item.average !== null ? item.average.toFixed(2) : '—'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">

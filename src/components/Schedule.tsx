@@ -48,14 +48,16 @@ const EMPTY_DAY = () => Array.from({ length: LESSON_TIMES.length }, () => '');
 
 function loadSaturdayEnabled(): boolean {
   try {
-    return window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true';
+    return (
+      window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true'
+    );
   } catch {
     return false;
   }
 }
 
 function getTodayWeekdayIndex(daysCount: number): number {
-  const jsDay = new Date().getDay(); // 0 = Вс, 1 = Пн ... 6 = Сб
+  const jsDay = new Date().getDay();
   if (jsDay >= 1 && jsDay <= 5) {
     return jsDay - 1;
   }
@@ -112,7 +114,9 @@ function loadSubjectsFromStorage(): string[] {
 }
 
 function loadScheduleFromStorage(): Record<string, string[]> {
-  const fallback = Object.fromEntries(ALL_POSSIBLE_DAYS.map((day) => [day, EMPTY_DAY()]));
+  const fallback = Object.fromEntries(
+    ALL_POSSIBLE_DAYS.map((day) => [day, EMPTY_DAY()])
+  );
   try {
     const raw = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
     if (!raw) return fallback;
@@ -135,7 +139,9 @@ function loadScheduleFromStorage(): Record<string, string[]> {
 }
 
 export default function Schedule() {
-  const [saturdayEnabled, setSaturdayEnabled] = useState<boolean>(() => loadSaturdayEnabled());
+  const [saturdayEnabled, setSaturdayEnabled] = useState<boolean>(() =>
+    loadSaturdayEnabled()
+  );
   const days = useMemo(
     () => (saturdayEnabled ? [...BASE_DAYS, SATURDAY_NAME] : BASE_DAYS),
     [saturdayEnabled]
@@ -145,12 +151,15 @@ export default function Schedule() {
     [saturdayEnabled]
   );
 
-  const todayIndex = useMemo(() => getTodayWeekdayIndex(days.length), [days.length]);
+  const todayIndex = useMemo(
+    () => getTodayWeekdayIndex(days.length),
+    [days.length]
+  );
   const [currentDayIndex, setCurrentDayIndex] = useState<number>(() =>
     getTodayWeekdayIndex(loadSaturdayEnabled() ? 6 : 5)
   );
-  const [scheduleData, setScheduleData] = useState<Record<string, string[]>>(() =>
-    loadScheduleFromStorage()
+  const [scheduleData, setScheduleData] = useState<Record<string, string[]>>(
+    () => loadScheduleFromStorage()
   );
   const [availableSubjects, setAvailableSubjects] = useState<string[]>(() =>
     loadSubjectsFromStorage()
@@ -183,7 +192,10 @@ export default function Schedule() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, String(saturdayEnabled));
+      window.localStorage.setItem(
+        SATURDAY_ENABLED_STORAGE_KEY,
+        String(saturdayEnabled)
+      );
     } catch {
       // Игнорируем ошибки хранилища
     }
@@ -195,7 +207,10 @@ export default function Schedule() {
       return;
     }
     try {
-      window.localStorage.setItem(SCHEDULE_STORAGE_KEY, JSON.stringify(scheduleData));
+      window.localStorage.setItem(
+        SCHEDULE_STORAGE_KEY,
+        JSON.stringify(scheduleData)
+      );
       window.dispatchEvent(new Event(DATA_SYNC_EVENT));
     } catch {
       // Игнорируем ошибки хранилища
@@ -228,7 +243,9 @@ export default function Schedule() {
     () =>
       days.map((day) => ({
         day,
-        count: (scheduleData[day] ?? []).filter((item) => item.trim().length > 0).length,
+        count: (scheduleData[day] ?? []).filter(
+          (item) => item.trim().length > 0
+        ).length,
       })),
     [days, scheduleData]
   );
@@ -273,8 +290,8 @@ export default function Schedule() {
   const selectSubject = (subject: string, lessonIndex: number) => {
     setScheduleData((previous) => ({
       ...previous,
-      [currentDay]: (previous[currentDay] ?? EMPTY_DAY()).map((lesson, index) =>
-        index === lessonIndex ? subject : lesson
+      [currentDay]: (previous[currentDay] ?? EMPTY_DAY()).map(
+        (lesson, index) => (index === lessonIndex ? subject : lesson)
       ),
     }));
     closeSelector();
@@ -289,10 +306,10 @@ export default function Schedule() {
   };
 
   return (
-    <section className="mx-auto w-full max-w-4xl space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300">
+    <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3 pl-14 sm:pl-16 md:pl-0">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 sm:h-11 sm:w-11">
             <svg
               className="h-5 w-5"
               viewBox="0 0 24 24"
@@ -301,19 +318,38 @@ export default function Schedule() {
               strokeWidth="2"
               strokeLinecap="round"
             >
-              <circle cx="5" cy="7" r="1.5" className="fill-emerald-400 stroke-emerald-400" />
+              <circle
+                cx="5"
+                cy="7"
+                r="1.5"
+                className="fill-emerald-400 stroke-emerald-400"
+              />
               <path d="M10 7h10" />
-              <circle cx="5" cy="12" r="1.2" className="fill-slate-500 stroke-none" />
+              <circle
+                cx="5"
+                cy="12"
+                r="1.2"
+                className="fill-slate-500 stroke-none"
+              />
               <path d="M10 12h10" />
-              <circle cx="5" cy="17" r="1.2" className="fill-slate-500 stroke-none" />
+              <circle
+                cx="5"
+                cy="17"
+                r="1.2"
+                className="fill-slate-500 stroke-none"
+              />
               <path d="M10 17h7" />
             </svg>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold text-white">Расписание</h1>
-            <p className="text-sm text-slate-400">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-white sm:text-2xl">
+              Расписание
+            </h1>
+            <p className="truncate text-xs text-slate-400 sm:text-sm">
               {currentDay} •{' '}
-              <span className="font-medium text-emerald-400">{daySummary.label}</span>
+              <span className="font-medium text-emerald-400">
+                {daySummary.label}
+              </span>
               {daySummary.timeRange ? ` (${daySummary.timeRange})` : ''}
             </p>
           </div>
@@ -326,7 +362,7 @@ export default function Schedule() {
               setCurrentDayIndex(todayIndex);
               closeSelector();
             }}
-            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 cursor-pointer"
+            className="min-h-[36px] cursor-pointer rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
           >
             Сегодня ({dayCodes[todayIndex]})
           </button>
@@ -334,33 +370,35 @@ export default function Schedule() {
       </header>
 
       {/* Навигация по дням + боковая кнопка добавления субботы */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-2.5">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-2 sm:p-2.5">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             aria-label="Предыдущий день"
             onClick={() => changeDay(-1)}
-            className="rounded-xl p-2.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white cursor-pointer"
+            className="cursor-pointer rounded-xl p-2.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
           <div className="min-w-0 text-center">
-            <p className="truncate text-lg font-bold text-emerald-400">{currentDay}</p>
+            <p className="truncate text-base font-bold text-emerald-400 sm:text-lg">
+              {currentDay}
+            </p>
             <p className="text-xs text-slate-500">{daySummary.label}</p>
           </div>
           <button
             type="button"
             aria-label="Следующий день"
             onClick={() => changeDay(1)}
-            className="rounded-xl p-2.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white cursor-pointer"
+            className="cursor-pointer rounded-xl p-2.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="mt-2.5 flex items-stretch gap-1.5 border-t border-slate-800 pt-2.5">
+        <div className="mt-2.5 flex items-stretch gap-1 border-t border-slate-800 pt-2.5 sm:gap-1.5">
           <div
-            className={`grid flex-1 gap-1.5 ${
+            className={`grid min-w-0 flex-1 gap-1 sm:gap-1.5 ${
               saturdayEnabled ? 'grid-cols-6' : 'grid-cols-5'
             }`}
           >
@@ -377,19 +415,19 @@ export default function Schedule() {
                     setCurrentDayIndex(index);
                     closeSelector();
                   }}
-                  className={`flex flex-col items-center justify-center rounded-xl px-1 py-2 transition-colors cursor-pointer ${
+                  className={`flex min-w-0 flex-col items-center justify-center rounded-xl px-0.5 py-2 transition-colors cursor-pointer sm:px-1 ${
                     isSelected
                       ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
                       : 'border border-transparent text-slate-400 hover:bg-slate-800/80 hover:text-slate-200'
                   }`}
                 >
-                  <span className="text-xs font-semibold">
+                  <span className="text-[11px] font-semibold sm:text-xs">
                     {dayCodes[index]}
                     {isToday && (
-                      <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" />
+                      <span className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle sm:ml-1" />
                     )}
                   </span>
-                  <span className="mt-0.5 h-3.5 font-mono text-[11px] text-slate-500">
+                  <span className="mt-0.5 h-3.5 truncate font-mono text-[10px] text-slate-500 sm:text-[11px]">
                     {count > 0 ? `${count} ур.` : ''}
                   </span>
                 </button>
@@ -401,13 +439,13 @@ export default function Schedule() {
             type="button"
             onClick={toggleSaturday}
             title={saturdayEnabled ? 'Убрать субботу' : 'Добавить субботу'}
-            className={`flex shrink-0 flex-col items-center justify-center rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex shrink-0 flex-col items-center justify-center rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer sm:px-3 ${
               saturdayEnabled
                 ? 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-rose-500/40 hover:text-rose-300'
                 : 'border-dashed border-slate-700/90 bg-slate-950/50 text-slate-400 hover:border-emerald-500/45 hover:text-emerald-300'
             }`}
           >
-            <span className="font-mono text-xs font-semibold">
+            <span className="font-mono text-[11px] font-semibold sm:text-xs">
               {saturdayEnabled ? '× СБ' : '+ СБ'}
             </span>
             <span className="mt-0.5 text-[10px] text-slate-500">
@@ -419,8 +457,8 @@ export default function Schedule() {
 
       {/* Список уроков */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3 sm:p-5">
-        <div className="mb-3 flex items-center justify-between gap-2 px-2">
-          <div className="flex items-center gap-2.5">
+        <div className="mb-3 flex items-center justify-between gap-2 px-1 sm:px-2">
+          <div className="flex items-center gap-2 sm:gap-2.5">
             <p className="text-sm font-semibold text-slate-300">Уроки</p>
             <span className="rounded-md bg-slate-800/90 px-2 py-0.5 font-mono text-xs text-emerald-400">
               {daySummary.label}
@@ -435,7 +473,7 @@ export default function Schedule() {
               <button
                 type="button"
                 onClick={clearCurrentDay}
-                className="text-xs text-slate-500 transition-colors hover:text-rose-400 cursor-pointer"
+                className="min-h-[34px] cursor-pointer px-1.5 text-xs text-slate-500 transition-colors hover:text-rose-400"
               >
                 Очистить день
               </button>
@@ -457,8 +495,8 @@ export default function Schedule() {
                     : 'border-slate-800/70 bg-slate-950/45'
                 }`}
               >
-                <div className="flex items-center gap-3 p-3 sm:p-4">
-                  <div className="w-9 shrink-0 text-center">
+                <div className="flex items-center gap-2.5 p-2.5 sm:gap-3 sm:p-4">
+                  <div className="w-8 shrink-0 text-center sm:w-9">
                     <p
                       className={`font-mono text-sm font-bold ${
                         hasLesson ? 'text-emerald-400' : 'text-slate-500'
@@ -478,7 +516,7 @@ export default function Schedule() {
                       setOpenLessonIndex(isOpen ? null : index);
                       setSearchQuery('');
                     }}
-                    className={`min-w-0 flex-1 select-none rounded-lg border px-3 py-2.5 text-left text-sm transition-colors cursor-pointer ${
+                    className={`min-h-[42px] min-w-0 flex-1 select-none rounded-lg border px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
                       isOpen
                         ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300'
                         : hasLesson
@@ -486,14 +524,16 @@ export default function Schedule() {
                           : 'border-dashed border-slate-800 text-slate-500 hover:border-emerald-500/50 hover:text-slate-300'
                     }`}
                   >
-                    <span className="block truncate">{lesson || 'Выбрать предмет'}</span>
+                    <span className="block truncate">
+                      {lesson || 'Выбрать предмет'}
+                    </span>
                   </button>
                   {hasLesson && !isOpen && (
                     <button
                       type="button"
                       aria-label={`Очистить урок ${index + 1}`}
                       onClick={() => selectSubject('', index)}
-                      className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
+                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -513,7 +553,7 @@ export default function Schedule() {
                           if (event.key === 'Escape') closeSelector();
                         }}
                         placeholder="Поиск предмета"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2.5 pl-9 pr-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-500/70"
+                        className="h-11 w-full rounded-lg border border-slate-700 bg-slate-900 pr-3 pl-9 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-500/70"
                       />
                     </div>
                     <div className="hide-scrollbar mt-2 max-h-52 overflow-y-auto">
@@ -523,7 +563,7 @@ export default function Schedule() {
                             type="button"
                             key={subject}
                             onClick={() => selectSubject(subject, index)}
-                            className="w-full rounded-lg px-3 py-2.5 text-left text-sm text-slate-300 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300 cursor-pointer"
+                            className="min-h-[40px] w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
                           >
                             {subject}
                           </button>
@@ -537,7 +577,7 @@ export default function Schedule() {
                     <button
                       type="button"
                       onClick={() => selectSubject('', index)}
-                      className="mt-2 w-full rounded-lg border border-slate-800 px-3 py-2 text-left text-xs text-slate-500 transition-colors hover:border-rose-500/30 hover:text-rose-400 cursor-pointer"
+                      className="mt-2 min-h-[38px] w-full cursor-pointer rounded-lg border border-slate-800 px-3 py-2 text-left text-xs text-slate-500 transition-colors hover:border-rose-500/30 hover:text-rose-400"
                     >
                       Оставить урок пустым
                     </button>

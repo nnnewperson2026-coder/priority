@@ -6,17 +6,25 @@ interface PlaceholderProps {
   icon: LucideIcon;
 }
 
-export default function Placeholder({ title, description, icon: Icon }: PlaceholderProps) {
+export default function Placeholder({
+  title,
+  description,
+  icon: Icon,
+}: PlaceholderProps) {
   return (
-    <div className="max-w-6xl mx-auto">
-      <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
-      <p className="text-slate-400 mb-8">{description}</p>
+    <div className="mx-auto max-w-6xl">
+      <div className="pl-14 sm:pl-16 md:pl-0">
+        <h2 className="mb-1 text-xl font-bold text-white sm:text-2xl">
+          {title}
+        </h2>
+        <p className="mb-6 text-sm text-slate-400 sm:mb-8">{description}</p>
+      </div>
 
-      <div className="flex flex-col items-center justify-center py-20 border border-dashed border-slate-800 rounded-xl bg-slate-800/20">
-        <div className="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center mb-4">
-          <Icon className="w-7 h-7 text-slate-600" />
+      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-800/20 px-4 py-14 text-center sm:py-20">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-800 sm:h-16 sm:w-16">
+          <Icon className="h-6 w-6 text-slate-600 sm:h-7 sm:w-7" />
         </div>
-        <p className="text-slate-500 text-sm">Этот раздел скоро появится</p>
+        <p className="text-sm text-slate-500">Этот раздел скоро появится</p>
       </div>
     </div>
   );

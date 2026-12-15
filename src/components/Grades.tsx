@@ -76,7 +76,10 @@ const FALLBACK_SUBJECTS: readonly SubjectOption[] = [
   { id: 'subj-13-физика', name: 'Физика' },
   { id: 'subj-14-астрономия', name: 'Астрономия' },
   { id: 'subj-15-химия', name: 'Химия' },
-  { id: 'subj-16-физическая-культура-и-здоровье', name: 'Физическая культура и здоровье' },
+  {
+    id: 'subj-16-физическая-культура-и-здоровье',
+    name: 'Физическая культура и здоровье',
+  },
 ];
 
 function getTodayIsoDate(): string {
@@ -105,8 +108,7 @@ function buildDemoGradesForSubjects(
   subjectsList: readonly SubjectOption[]
 ): GradeEntry[] {
   const targetQuarterGrades: readonly number[] = [
-    9, 9, 9, 9, 9, 9, 9, 9, 9,
-    10, 10, 10, 10, 10, 10, 10,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10,
   ];
 
   const samplesFor9: readonly (readonly number[])[] = [
@@ -140,8 +142,7 @@ function buildDemoGradesForSubjects(
     const pool = desiredQ === 10 ? samplesFor10 : samplesFor9;
     let chosen = pool[idx % pool.length];
 
-    const avg =
-      chosen.reduce((acc, v) => acc + v, 0) / chosen.length;
+    const avg = chosen.reduce((acc, v) => acc + v, 0) / chosen.length;
     if (roundRbGrade(avg) !== desiredQ) {
       chosen = desiredQ === 10 ? [10, 10] : [9, 9];
     }
@@ -172,7 +173,10 @@ function parseGrade1to10(raw: string): number | null {
 }
 
 function isWorkType(val: unknown): val is WorkType {
-  return typeof val === 'string' && (WORK_TYPES as readonly string[]).includes(val);
+  return (
+    typeof val === 'string' &&
+    (WORK_TYPES as readonly string[]).includes(val)
+  );
 }
 
 function loadSubjectsFromStorage(): SubjectOption[] {
@@ -180,7 +184,8 @@ function loadSubjectsFromStorage(): SubjectOption[] {
     const raw = window.localStorage.getItem(SUBJECTS_STORAGE_KEY);
     if (!raw) return [...FALLBACK_SUBJECTS];
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return [...FALLBACK_SUBJECTS];
+    if (typeof parsed !== 'object' || parsed === null)
+      return [...FALLBACK_SUBJECTS];
 
     const record = parsed as { subjects?: unknown };
     if (!Array.isArray(record.subjects) || record.subjects.length === 0) {
@@ -208,7 +213,9 @@ function loadSubjectsFromStorage(): SubjectOption[] {
   }
 }
 
-function loadGradesFromStorage(subjectsList: readonly SubjectOption[]): GradeEntry[] {
+function loadGradesFromStorage(
+  subjectsList: readonly SubjectOption[]
+): GradeEntry[] {
   try {
     const raw = window.localStorage.getItem(GRADES_STORAGE_KEY);
     if (!raw) return [];
@@ -216,14 +223,17 @@ function loadGradesFromStorage(subjectsList: readonly SubjectOption[]): GradeEnt
     if (!Array.isArray(parsed)) return [];
 
     const byId = new Map(subjectsList.map((s) => [s.id, s.name]));
-    const byName = new Map(subjectsList.map((s) => [s.name.toLowerCase(), s.id]));
+    const byName = new Map(
+      subjectsList.map((s) => [s.name.toLowerCase(), s.id])
+    );
 
     const result: GradeEntry[] = [];
     for (const item of parsed) {
       if (typeof item !== 'object' || item === null) continue;
       const obj = item as Record<string, unknown>;
 
-      const val = typeof obj.value === 'number' ? clampGrade1to10(obj.value) : null;
+      const val =
+        typeof obj.value === 'number' ? clampGrade1to10(obj.value) : null;
       if (val === null) continue;
 
       const rawName =
@@ -248,7 +258,8 @@ function loadGradesFromStorage(subjectsList: readonly SubjectOption[]): GradeEnt
         resolvedId = subjectsList[0].id;
       }
       if (!resolvedName) {
-        resolvedName = byId.get(resolvedId) ?? subjectsList[0]?.name ?? 'Предмет';
+        resolvedName =
+          byId.get(resolvedId) ?? subjectsList[0]?.name ?? 'Предмет';
       }
 
       const workType: WorkType = isWorkType(obj.workType)
@@ -301,19 +312,25 @@ function loadArchiveGroupedByQuarter(
         parsed.forEach((entry, idx) => {
           if (typeof entry !== 'object' || entry === null) return;
           const obj = entry as Record<string, unknown>;
-          const val = typeof obj.value === 'number' ? clampGrade1to10(obj.value) : null;
+          const val =
+            typeof obj.value === 'number' ? clampGrade1to10(obj.value) : null;
           if (val === null) return;
 
           const q: QuarterNum | null =
-            obj.quarter === 1 || obj.quarter === 2 || obj.quarter === 3 || obj.quarter === 4
+            obj.quarter === 1 ||
+            obj.quarter === 2 ||
+            obj.quarter === 3 ||
+            obj.quarter === 4
               ? obj.quarter
               : null;
 
-          const subjId = typeof obj.subjectId === 'string' ? obj.subjectId.trim() : '';
+          const subjId =
+            typeof obj.subjectId === 'string' ? obj.subjectId.trim() : '';
           const subjName =
-            typeof obj.subjectName === 'string' && obj.subjectName.trim().length > 0
+            typeof obj.subjectName === 'string' &&
+            obj.subjectName.trim().length > 0
               ? obj.subjectName.trim()
-              : byId.get(subjId) ?? 'Предмет';
+              : (byId.get(subjId) ?? 'Предмет');
 
           const archivedAt =
             typeof obj.archivedAt === 'number' && Number.isFinite(obj.archivedAt)
@@ -337,7 +354,10 @@ function loadArchiveGroupedByQuarter(
                 ? obj.workType.trim()
                 : 'Текущая работа',
             comment: typeof obj.comment === 'string' ? obj.comment.trim() : '',
-            date: typeof obj.date === 'string' && obj.date.trim() ? obj.date.trim() : '—',
+            date:
+              typeof obj.date === 'string' && obj.date.trim()
+                ? obj.date.trim()
+                : '—',
             sortKey: archivedAt || createdAt,
           });
         });
@@ -362,7 +382,9 @@ function loadArchiveGroupedByQuarter(
     });
   }
 
-  const byQuarter: Record<QuarterNum, ArchiveItem[]> & { other: ArchiveItem[] } = {
+  const byQuarter: Record<QuarterNum, ArchiveItem[]> & {
+    other: ArchiveItem[];
+  } = {
     1: [],
     2: [],
     3: [],
@@ -381,7 +403,8 @@ function loadArchiveGroupedByQuarter(
   ([1, 2, 3, 4] as const).forEach((q) => {
     byQuarter[q].sort(
       (a, b) =>
-        a.subjectName.localeCompare(b.subjectName, 'ru') || b.sortKey - a.sortKey
+        a.subjectName.localeCompare(b.subjectName, 'ru') ||
+        b.sortKey - a.sortKey
     );
   });
   byQuarter.other.sort(
@@ -481,7 +504,7 @@ export default function Grades() {
 
   const effectiveSubjectId = subjects.some((s) => s.id === selectedSubjectId)
     ? selectedSubjectId
-    : subjects[0]?.id ?? '';
+    : (subjects[0]?.id ?? '');
 
   const handleGradeInputChange = (raw: string) => {
     setGradeInput(raw);
@@ -509,7 +532,9 @@ export default function Grades() {
       return;
     }
 
-    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : getTodayIsoDate();
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? date
+      : getTodayIsoDate();
     const now = Date.now();
 
     const newEntry: GradeEntry = {
@@ -600,6 +625,7 @@ export default function Grades() {
 
   const archiveByQuarter = useMemo(() => {
     void archiveRevision;
+    void isArchivePage;
     return loadArchiveGroupedByQuarter(subjects, grades);
   }, [subjects, grades, archiveRevision, isArchivePage]);
 
@@ -613,17 +639,19 @@ export default function Grades() {
       archiveByQuarter.other.length;
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col justify-between gap-4 pl-14 sm:pl-16 md:flex-row md:items-end md:pl-0">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
-              <Archive className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Архив по четвертям • 10-балльная шкала</span>
+      <div className="space-y-5 sm:space-y-6">
+        <div className="flex flex-col justify-between gap-3.5 pl-14 sm:gap-4 sm:pl-16 md:flex-row md:items-end md:pl-0">
+          <div className="min-w-0">
+            <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-[11px] text-slate-300 sm:text-xs">
+              <Archive className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                Архив по четвертям • 10-балльная шкала
+              </span>
             </div>
             <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
               Архив оценок
             </h1>
-            <p className="mt-1 text-sm text-slate-400">
+            <p className="mt-1 text-xs text-slate-400 sm:text-sm">
               Оценки по четвертям и предметам из закрытых периодов
             </p>
           </div>
@@ -631,7 +659,7 @@ export default function Grades() {
           <button
             type="button"
             onClick={() => setIsArchivePage(false)}
-            className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white md:self-auto"
+            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 self-stretch rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white sm:self-start md:self-auto"
           >
             <ArrowLeft className="h-3.5 w-3.5 text-emerald-400" />
             <span>Назад к оценкам</span>
@@ -639,7 +667,7 @@ export default function Grades() {
         </div>
 
         {totalArchived === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
+          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-12 text-center sm:px-6">
             <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900 text-emerald-400">
               <Archive className="h-5 w-5" />
             </div>
@@ -647,17 +675,18 @@ export default function Grades() {
               В архиве пока нет оценок
             </h3>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-400">
-              Когда закроете четверть во вкладке «Предметы», оценки появятся здесь по четвертям.
+              Когда закроете четверть во вкладке «Предметы», оценки появятся
+              здесь по четвертям.
             </p>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             {quartersList.map((qNum) => {
               const list = archiveByQuarter[qNum];
               return (
                 <section
                   key={qNum}
-                  className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
+                  className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5"
                 >
                   <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
                     <h2 className="text-base font-semibold text-white">
@@ -677,7 +706,7 @@ export default function Grades() {
                       {list.map((entry) => (
                         <div
                           key={entry.id}
-                          className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3.5 sm:flex-row sm:items-center"
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3 sm:flex-row sm:items-center sm:p-3.5"
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <div
@@ -707,7 +736,7 @@ export default function Grades() {
                                   {entry.date}
                                 </span>
                                 {entry.comment && (
-                                  <span className="text-slate-300">
+                                  <span className="break-words text-slate-300">
                                     • {entry.comment}
                                   </span>
                                 )}
@@ -723,7 +752,7 @@ export default function Grades() {
             })}
 
             {archiveByQuarter.other.length > 0 && (
-              <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+              <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
                 <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
                   <h2 className="text-base font-semibold text-white">
                     Без указания четверти
@@ -736,7 +765,7 @@ export default function Grades() {
                   {archiveByQuarter.other.map((entry) => (
                     <div
                       key={entry.id}
-                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3.5 sm:flex-row sm:items-center"
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3 sm:flex-row sm:items-center sm:p-3.5"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div
@@ -765,7 +794,7 @@ export default function Grades() {
                               {entry.date}
                             </span>
                             {entry.comment && (
-                              <span className="text-slate-300">
+                              <span className="break-words text-slate-300">
                                 • {entry.comment}
                               </span>
                             )}
@@ -784,63 +813,71 @@ export default function Grades() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 pl-14 sm:pl-16 md:flex-row md:items-end md:pl-0">
-        <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
-            <GraduationCap className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Текущие отметки • 10-балльная шкала</span>
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex flex-col justify-between gap-3.5 pl-14 sm:gap-4 sm:pl-16 md:flex-row md:items-end md:pl-0">
+        <div className="min-w-0">
+          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-[11px] text-slate-300 sm:text-xs">
+            <GraduationCap className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span className="truncate">
+              Текущие отметки • 10-балльная шкала
+            </span>
           </div>
-          <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">Оценки</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Фиксируйте отметки за контрольные, самостоятельные и ответы на уроках
+          <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
+            Оценки
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            Фиксируйте отметки за контрольные, самостоятельные и ответы на
+            уроках
           </p>
         </div>
 
-        <div className="flex items-center gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
-          <div>
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">
-              Записей в журнале
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:px-4 sm:py-3">
+          <div className="flex items-center justify-between gap-4 sm:justify-start">
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                Записей в журнале
+              </div>
+              <div className="mt-0.5 text-lg font-semibold text-white">
+                {journalStats.count}
+              </div>
             </div>
-            <div className="mt-0.5 text-lg font-semibold text-white">
-              {journalStats.count}
+            <div className="h-8 w-px bg-slate-800" />
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                Средний по четвертям
+              </div>
+              <div className="mt-0.5 text-lg font-semibold text-emerald-300">
+                {journalStats.average !== null
+                  ? journalStats.average.toFixed(2)
+                  : '—'}
+              </div>
             </div>
           </div>
-          <div className="h-8 w-px bg-slate-800" />
-          <div>
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">
-              Средний по четвертям
-            </div>
-            <div className="mt-0.5 text-lg font-semibold text-emerald-300">
-              {journalStats.average !== null ? journalStats.average.toFixed(2) : '—'}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleLoadDemoGrades}
-              className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-950/50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Загрузить демо данные</span>
-            </button>
-          </div>
+
+          <button
+            type="button"
+            onClick={handleLoadDemoGrades}
+            className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-950/50 sm:w-auto"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Загрузить демо данные</span>
+          </button>
         </div>
       </div>
 
       <form
         onSubmit={handleAddGrade}
-        className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
+        className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5"
       >
         <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200 sm:text-sm">
             Новая оценка
           </h2>
           <span className="text-xs text-slate-400">Шкала от 1 до 10</span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
-          <div className="lg:col-span-4">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-12">
+          <div className="sm:col-span-2 lg:col-span-4">
             <label
               htmlFor="grade-subject"
               className="block text-xs font-medium text-slate-400"
@@ -851,7 +888,7 @@ export default function Grades() {
               id="grade-subject"
               value={effectiveSubjectId}
               onChange={(e) => setSelectedSubjectId(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none transition focus:border-emerald-500"
+              className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm text-white outline-none transition focus:border-emerald-500"
             >
               {subjects.map((subj) => (
                 <option key={subj.id} value={subj.id}>
@@ -877,7 +914,7 @@ export default function Grades() {
               value={gradeInput}
               onChange={(e) => handleGradeInputChange(e.target.value)}
               placeholder="1–10"
-              className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm font-semibold text-white outline-none transition focus:border-emerald-500"
+              className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm font-semibold text-white outline-none transition focus:border-emerald-500"
             />
           </div>
 
@@ -896,7 +933,7 @@ export default function Grades() {
                   setWorkType(e.target.value);
                 }
               }}
-              className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none transition focus:border-emerald-500"
+              className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm text-white outline-none transition focus:border-emerald-500"
             >
               {WORK_TYPES.map((type) => (
                 <option key={type} value={type}>
@@ -906,7 +943,7 @@ export default function Grades() {
             </select>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="sm:col-span-2 lg:col-span-2">
             <label
               htmlFor="grade-date"
               className="block text-xs font-medium text-slate-400"
@@ -918,7 +955,7 @@ export default function Grades() {
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none transition focus:border-emerald-500"
+              className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-sm text-white outline-none transition focus:border-emerald-500"
             />
           </div>
         </div>
@@ -928,7 +965,7 @@ export default function Grades() {
             <span className="block text-xs font-medium text-slate-400">
               Быстрый выбор балла
             </span>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <div className="mt-1.5 grid grid-cols-5 gap-1.5 sm:flex sm:flex-wrap">
               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
                 const isSelected = gradeInput.trim() === String(num);
                 return (
@@ -936,7 +973,7 @@ export default function Grades() {
                     key={num}
                     type="button"
                     onClick={() => handleQuickGradePick(num)}
-                    className={`h-8 w-8 rounded-lg border text-xs font-semibold transition ${
+                    className={`h-9 cursor-pointer rounded-lg border text-xs font-semibold transition sm:h-8 sm:w-8 ${
                       isSelected
                         ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                         : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-white'
@@ -962,14 +999,14 @@ export default function Grades() {
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               placeholder="Например: §14 Закон Ома, вариант 2"
-              className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500"
+              className="mt-1.5 h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500"
             />
           </div>
 
           <div className="lg:col-span-2">
             <button
               type="submit"
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500"
+              className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-500"
             >
               <Plus className="h-4 w-4" />
               <span>Добавить</span>
@@ -984,8 +1021,8 @@ export default function Grades() {
         )}
       </form>
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div className="flex h-11 flex-1 items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950 px-3.5">
           <Search className="h-4 w-4 shrink-0 text-slate-500" />
           <input
             type="text"
@@ -1003,7 +1040,7 @@ export default function Grades() {
             value={filterSubjectId}
             onChange={(e) => setFilterSubjectId(e.target.value)}
             aria-label="Фильтр по предмету"
-            className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-emerald-500"
+            className="h-11 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-sm text-white outline-none transition focus:border-emerald-500"
           >
             <option value="ALL">Все предметы</option>
             {subjects.map((subj) => (
@@ -1016,7 +1053,7 @@ export default function Grades() {
       </div>
 
       {filteredGrades.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
+        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-4 py-12 text-center sm:px-6">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900 text-emerald-400">
             <FileText className="h-5 w-5" />
           </div>
@@ -1034,9 +1071,9 @@ export default function Grades() {
           {filteredGrades.map((entry) => (
             <div
               key={entry.id}
-              className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 transition-colors hover:border-slate-700/80 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 transition-colors hover:border-slate-700/80 sm:flex-row sm:items-center sm:p-4"
             >
-              <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
+              <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-3.5">
                 <div
                   className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-lg font-bold ${getGradeBadgeClasses(
                     entry.value
@@ -1065,7 +1102,9 @@ export default function Grades() {
                       {entry.date}
                     </span>
                     {entry.comment && (
-                      <span className="text-slate-300">• {entry.comment}</span>
+                      <span className="break-words text-slate-300">
+                        • {entry.comment}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -1077,7 +1116,7 @@ export default function Grades() {
                   onClick={() => handleDeleteGrade(entry.id)}
                   aria-label={`Удалить оценку ${entry.value} по предмету ${entry.subjectName}`}
                   title="Удалить оценку"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-transparent px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/30 hover:bg-rose-950/30 hover:text-rose-300"
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-transparent px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/30 hover:bg-rose-950/30 hover:text-rose-300"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span className="sm:hidden">Удалить</span>
@@ -1088,11 +1127,11 @@ export default function Grades() {
         </div>
       )}
 
-      <div className="flex justify-center pt-2">
+      <div className="flex justify-center pt-1 sm:pt-2">
         <button
           type="button"
           onClick={() => setIsArchivePage(true)}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-5 py-2.5 text-sm font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-white"
+          className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-5 py-2.5 text-sm font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-white sm:w-auto"
         >
           <Archive className="h-4 w-4 text-emerald-400" />
           <span>Архив</span>

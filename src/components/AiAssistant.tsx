@@ -199,7 +199,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
   }, [normalized]);
 
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed">
+    <div className="space-y-2.5 break-words text-sm leading-relaxed">
       {blocks.map((block, bIdx) => {
         if (block.type === 'code') {
           return (
@@ -228,7 +228,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <h4
                 key={`h4-${bIdx}-${i}`}
-                className="pt-1 text-base font-bold text-white"
+                className="pt-1 text-sm font-bold text-white sm:text-base"
               >
                 {renderInlineFormatted(trimmed.replace(/^###\s+/, ''))}
               </h4>
@@ -241,7 +241,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <h3
                 key={`h3-${bIdx}-${i}`}
-                className="pt-1 text-lg font-bold text-emerald-200"
+                className="pt-1 text-base font-bold text-emerald-200 sm:text-lg"
               >
                 {renderInlineFormatted(trimmed.replace(/^##\s+/, ''))}
               </h3>
@@ -254,7 +254,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <h2
                 key={`h2-${bIdx}-${i}`}
-                className="pt-1 text-xl font-bold text-white"
+                className="pt-1 text-lg font-bold text-white sm:text-xl"
               >
                 {renderInlineFormatted(trimmed.replace(/^#\s+/, ''))}
               </h2>
@@ -350,7 +350,9 @@ function buildSmartAutoTitle(
     if (firstLine) {
       const cleaned = firstLine.replace(/[*_`]+/g, '').trim();
       if (cleaned.length > 0) {
-        return cleaned.length > 36 ? `${cleaned.slice(0, 36).trim()}…` : cleaned;
+        return cleaned.length > 36
+          ? `${cleaned.slice(0, 36).trim()}…`
+          : cleaned;
       }
     }
   }
@@ -362,7 +364,9 @@ function readCachedUserId(): string | null {
     const raw = window.localStorage.getItem(CACHED_ACTIVE_USER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { id?: unknown };
-    return typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id : null;
+    return typeof parsed.id === 'string' && parsed.id.trim()
+      ? parsed.id
+      : null;
   } catch {
     return null;
   }
@@ -445,7 +449,7 @@ function InteractiveQuizBlock({
   };
 
   return (
-    <div className="mt-4 space-y-4 rounded-2xl border border-emerald-500/25 bg-slate-950/80 p-4">
+    <div className="mt-4 space-y-3.5 rounded-2xl border border-emerald-500/25 bg-slate-950/80 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -460,7 +464,7 @@ function InteractiveQuizBlock({
         )}
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-3.5">
         {quiz.questions.map((q, qIdx) => {
           const picked = selected[q.id];
           return (
@@ -496,7 +500,7 @@ function InteractiveQuizBlock({
                       type="button"
                       disabled={submitted}
                       onClick={() => handleSelectOption(q.id, optIdx)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition disabled:cursor-default ${styleClass}`}
+                      className={`flex min-h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition disabled:cursor-default ${styleClass}`}
                     >
                       <span>{opt}</span>
                       {submitted && isRight && (
@@ -517,13 +521,13 @@ function InteractiveQuizBlock({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
         {!submitted ? (
           <button
             type="button"
             disabled={Object.keys(selected).length === 0}
             onClick={handleCheckQuiz}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40"
+            className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40"
           >
             <Check className="h-3.5 w-3.5" />
             <span>Проверить ответы</span>
@@ -535,7 +539,7 @@ function InteractiveQuizBlock({
               setSubmitted(false);
               setSelected({});
             }}
-            className="cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-600"
+            className="min-h-[38px] cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-600"
           >
             Пройти заново
           </button>
@@ -544,7 +548,7 @@ function InteractiveQuizBlock({
         <button
           type="button"
           onClick={handleMakeFlashcards}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20"
+          className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20"
         >
           <Layers className="h-3.5 w-3.5 text-emerald-400" />
           <span>
@@ -566,7 +570,9 @@ export default function AiAssistant() {
   const [sessions, setSessions] = useState<AiChatSession[]>(() => {
     const initialUid = readCachedUserId();
     const cached = loadLocalAiChatSessions(initialUid);
-    return cached.length > 0 ? cached : [createNewAiChatSession(defaultProvider)];
+    return cached.length > 0
+      ? cached
+      : [createNewAiChatSession(defaultProvider)];
   });
   const [activeSessionId, setActiveSessionId] = useState<string>(() => {
     const initialUid = readCachedUserId();
@@ -587,7 +593,8 @@ export default function AiAssistant() {
     [sessions, resolvedActiveSessionId]
   );
 
-  const currentProvider: AiProviderId = activeSession?.provider ?? defaultProvider;
+  const currentProvider: AiProviderId =
+    activeSession?.provider ?? defaultProvider;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'provider' | 'history'>('history');
@@ -799,7 +806,8 @@ export default function AiAssistant() {
 
     for (const file of candidates) {
       if (!file.type.startsWith('image/')) {
-        validationError = 'Можно прикреплять только изображения (JPG, PNG, WEBP).';
+        validationError =
+          'Можно прикреплять только изображения (JPG, PNG, WEBP).';
         continue;
       }
       if (file.size > MAX_IMAGE_BYTES) {
@@ -866,10 +874,12 @@ export default function AiAssistant() {
         ? `Распознай текст со всех фото (${currentAttachments.length} шт.) и сделай краткий пересказ`
         : 'Распознай текст с фото и сделай краткий пересказ');
 
-    const previewImages: AiChatImagePreview[] = currentAttachments.map((img) => ({
-      previewUrl: img.previewUrl,
-      fileName: img.fileName,
-    }));
+    const previewImages: AiChatImagePreview[] = currentAttachments.map(
+      (img) => ({
+        previewUrl: img.previewUrl,
+        fileName: img.fileName,
+      })
+    );
 
     const userMsg: AiChatMessageItem = {
       id: makeMsgId('u'),
@@ -893,7 +903,9 @@ export default function AiAssistant() {
     };
 
     const nextAfterUser = sessions.some((s) => s.id === sessionWithUser.id)
-      ? sessions.map((s) => (s.id === sessionWithUser.id ? sessionWithUser : s))
+      ? sessions.map((s) =>
+          s.id === sessionWithUser.id ? sessionWithUser : s
+        )
       : [sessionWithUser, ...sessions];
 
     setActiveSessionId(sessionWithUser.id);
@@ -939,7 +951,8 @@ export default function AiAssistant() {
       const finalMessages = [...messagesWithUser, assistantMsg];
       const shouldAutoName =
         sessionWithUser.title === 'Новый чат' ||
-        sessionWithUser.title === deriveChatTitleFromMessages(messagesWithUser);
+        sessionWithUser.title ===
+          deriveChatTitleFromMessages(messagesWithUser);
 
       const finalSession: AiChatSession = {
         ...sessionWithUser,
@@ -999,14 +1012,19 @@ export default function AiAssistant() {
   }, [messagesToRender]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <header className="pl-14 sm:pl-16 md:pl-0">
-        <h1 className="text-2xl font-bold leading-none tracking-tight text-white">
+    <div className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
+      <header className="flex items-center justify-between gap-3 pl-14 sm:pl-16 md:pl-0">
+        <h1 className="text-xl font-bold leading-none tracking-tight text-white sm:text-2xl">
           Priority AI
         </h1>
+        {activeSession && (
+          <span className="max-w-[160px] truncate text-xs text-slate-400 sm:max-w-xs">
+            {activeSession.title}
+          </span>
+        )}
       </header>
 
-      <div className="flex flex-col items-stretch gap-5 md:flex-row md:items-start">
+      <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:gap-5">
         <aside
           className={`shrink-0 rounded-2xl border border-slate-800/80 bg-slate-900/50 p-2 transition-all duration-200 ${
             settingsOpen ? 'w-full md:w-72' : 'w-full md:w-12'
@@ -1014,14 +1032,13 @@ export default function AiAssistant() {
         >
           <div className="flex items-center justify-between gap-1.5">
             <button
-            
               type="button"
               onClick={handleFlagToggle}
               aria-expanded={settingsOpen}
               title={
                 settingsOpen ? 'Закрыть настройки' : 'Открыть настройки чата'
               }
-              className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition ${
+              className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition md:h-8 md:w-8 ${
                 settingsOpen
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                   : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
@@ -1031,7 +1048,7 @@ export default function AiAssistant() {
             </button>
 
             {settingsOpen && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setDrawerTab('history')}
@@ -1120,7 +1137,7 @@ export default function AiAssistant() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Поиск по чатам..."
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950/85 py-1.5 pr-7 pl-8 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-emerald-500/60"
+                  className="h-9 w-full rounded-xl border border-slate-800 bg-slate-950/85 pr-7 pl-8 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-emerald-500/60"
                 />
                 {searchQuery && (
                   <button
@@ -1134,7 +1151,7 @@ export default function AiAssistant() {
                 )}
               </div>
 
-              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5 sm:max-h-72">
                 {filteredSessions.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-slate-800/90 p-3 text-center text-xs text-slate-500">
                     Ничего не найдено
@@ -1170,7 +1187,7 @@ export default function AiAssistant() {
                                 handleRenameKeyDown(e, chatItem.id)
                               }
                               autoFocus
-                              className="h-7 min-w-0 flex-1 rounded-lg border border-emerald-500/50 bg-slate-900 px-2 text-xs text-white outline-none"
+                              className="h-8 min-w-0 flex-1 rounded-lg border border-emerald-500/50 bg-slate-900 px-2 text-xs text-white outline-none"
                             />
                             <button
                               type="button"
@@ -1178,7 +1195,7 @@ export default function AiAssistant() {
                               onClick={() =>
                                 saveRenameChat(chatItem.id, getNowMs())
                               }
-                              className="cursor-pointer rounded-lg p-1 text-emerald-400 hover:bg-slate-800"
+                              className="cursor-pointer rounded-lg p-1.5 text-emerald-400 hover:bg-slate-800"
                             >
                               <Check className="h-3.5 w-3.5" />
                             </button>
@@ -1193,14 +1210,14 @@ export default function AiAssistant() {
                                 type="button"
                                 disabled={isLoading}
                                 onClick={() => handleDeleteChat(chatItem.id)}
-                                className="cursor-pointer rounded-lg bg-rose-600/80 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-rose-600 disabled:opacity-40"
+                                className="cursor-pointer rounded-lg bg-rose-600/80 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-rose-600 disabled:opacity-40"
                               >
                                 Да
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteChatId(null)}
-                                className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 transition hover:text-white"
+                                className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 transition hover:text-white"
                               >
                                 Нет
                               </button>
@@ -1213,6 +1230,7 @@ export default function AiAssistant() {
                               onClick={() => {
                                 setConfirmDeleteChatId(null);
                                 setActiveSessionId(chatItem.id);
+                                setSettingsOpen(false);
                                 setError(null);
                               }}
                               className="min-w-0 flex-1 cursor-pointer text-left"
@@ -1229,7 +1247,7 @@ export default function AiAssistant() {
                               type="button"
                               aria-label="Переименовать чат"
                               onClick={() => startRenameChat(chatItem)}
-                              className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200"
+                              className="shrink-0 cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -1239,7 +1257,7 @@ export default function AiAssistant() {
                               aria-label="Удалить чат"
                               disabled={isLoading}
                               onClick={() => setConfirmDeleteChatId(chatItem.id)}
-                              className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-500 transition hover:bg-rose-950/40 hover:text-rose-300 disabled:opacity-40"
+                              className="shrink-0 cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-950/40 hover:text-rose-300 disabled:opacity-40"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1254,10 +1272,10 @@ export default function AiAssistant() {
           )}
         </aside>
 
-        <div className="flex min-h-[520px] min-w-0 flex-1 flex-col justify-between gap-5">
+        <div className="flex min-h-[58dvh] min-w-0 flex-1 flex-col justify-between gap-3.5 sm:min-h-[520px] sm:gap-5">
           <div
             ref={chatScrollRef}
-            className="max-h-[62vh] space-y-4 overflow-y-auto pr-1"
+            className="max-h-[60dvh] space-y-3.5 overflow-y-auto pr-0.5 sm:max-h-[62vh] sm:space-y-4 sm:pr-1"
           >
             {messagesToRender.map((msg) => {
               const isLastAssistant =
@@ -1267,10 +1285,10 @@ export default function AiAssistant() {
               return (
                 <div
                   key={msg.id}
-                  className={`rounded-2xl p-4 text-sm leading-relaxed ${
+                  className={`rounded-2xl p-3.5 text-sm leading-relaxed sm:p-4 ${
                     msg.role === 'user'
-                      ? 'ml-auto max-w-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-50'
-                      : 'mr-auto max-w-3xl border border-slate-800/90 bg-slate-900/75 text-slate-200'
+                      ? 'ml-auto max-w-[92%] border border-emerald-500/30 bg-emerald-500/10 text-emerald-50 sm:max-w-2xl'
+                      : 'mr-auto max-w-full border border-slate-800/90 bg-slate-900/75 text-slate-200 sm:max-w-3xl'
                   }`}
                 >
                   {msg.images && msg.images.length > 0 && (
@@ -1283,7 +1301,7 @@ export default function AiAssistant() {
                           <img
                             src={img.previewUrl}
                             alt={img.fileName || `Фото ${idx + 1}`}
-                            className="max-h-48 w-auto object-contain"
+                            className="max-h-44 w-auto object-contain sm:max-h-48"
                           />
                         </div>
                       ))}
@@ -1293,7 +1311,7 @@ export default function AiAssistant() {
                   {msg.role === 'assistant' ? (
                     <FormattedAiText rawText={msg.text} />
                   ) : (
-                    <p className="whitespace-pre-wrap">
+                    <p className="whitespace-pre-wrap break-words">
                       {formatChatText(msg.text)}
                     </p>
                   )}
@@ -1325,8 +1343,8 @@ export default function AiAssistant() {
                   {msg.appliedLogs && msg.appliedLogs.length > 0 && (
                     <div className="mt-3 space-y-1.5 border-t border-slate-800/80 pt-2.5 text-xs text-emerald-300">
                       {msg.appliedLogs.map((log, idx) => (
-                        <div key={idx} className="flex items-center gap-1.5">
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <div key={idx} className="flex items-start gap-1.5">
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                           <span>{log}</span>
                         </div>
                       ))}
@@ -1338,7 +1356,7 @@ export default function AiAssistant() {
                       <button
                         type="button"
                         onClick={() => void handleCopyMessage(msg.id, msg.text)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+                        className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
                       >
                         {isCopied ? (
                           <>
@@ -1362,22 +1380,22 @@ export default function AiAssistant() {
 
             {isLoading && (
               <div className="mr-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-slate-800/90 bg-slate-900/75 p-3.5 text-xs text-slate-400">
-                <Sparkles className="h-4 w-4 animate-pulse text-emerald-400" />
+                <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-emerald-400" />
                 <span>Priority AI анализирует запрос...</span>
               </div>
             )}
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {error && (
               <p className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-300">
                 {error}
               </p>
             )}
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-3 shadow-lg shadow-black/25">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-2.5 shadow-lg shadow-black/25 sm:p-3">
               {attachments.length > 0 && (
-                <div className="mb-3 flex flex-wrap gap-2">
+                <div className="mb-2.5 flex flex-wrap gap-2">
                   {attachments.map((item) => (
                     <div
                       key={item.id}
@@ -1406,7 +1424,7 @@ export default function AiAssistant() {
                   e.preventDefault();
                   void handleSend(undefined, getNowMs());
                 }}
-                className="flex items-center gap-2"
+                className="flex items-center gap-1.5 sm:gap-2"
               >
                 <input
                   ref={fileInputRef}
@@ -1434,19 +1452,20 @@ export default function AiAssistant() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={(e) => void handlePaste(e)}
-                  placeholder="Закинь фото страниц, напиши оценки/ДЗ или задай вопрос..."
-                  className="h-10 min-w-0 flex-1 bg-transparent px-2 text-sm text-white placeholder-slate-500 outline-none"
+                  placeholder="Напиши вопрос или прикрепи фото..."
+                  className="h-10 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-white placeholder-slate-500 outline-none sm:px-2"
                 />
 
                 <button
                   type="submit"
+                  aria-label="Отправить"
                   disabled={
                     isLoading || (!input.trim() && attachments.length === 0)
                   }
-                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40"
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40 sm:gap-2 sm:px-4"
                 >
                   <Send className="h-4 w-4" />
-                  <span>Отправить</span>
+                  <span className="hidden sm:inline">Отправить</span>
                 </button>
               </form>
             </div>

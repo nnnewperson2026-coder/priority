@@ -382,12 +382,15 @@ export default function App() {
         {renderPage()}
       </main>
 
-      <ProfileModal
-        isOpen={isProfileOpen}
-        currentUser={currentUser}
-        onClose={() => setIsProfileOpen(false)}
-        onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
-      />
+      {isProfileOpen && (
+        <ProfileModal
+          key={`${currentUser.id}-${currentUser.login}`}
+          isOpen={isProfileOpen}
+          currentUser={currentUser}
+          onClose={() => setIsProfileOpen(false)}
+          onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+        />
+      )}
     </div>
   );
 }
