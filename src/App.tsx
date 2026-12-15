@@ -4,7 +4,6 @@ import {
   BookOpen,
   CalendarDays,
   CheckSquare,
-  FileText,
   GraduationCap,
   LayoutDashboard,
   LogOut,
@@ -13,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import Dashboard from './components/Dashboard';
-import Placeholder from './components/Placeholder';
 import AuthScreen from './components/AuthScreen';
 import type { AuthUser, PageId } from './types';
 import Schedule from './components/Schedule';
@@ -36,7 +34,6 @@ const TOP_NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashb
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
   { id: 'grades', label: 'Оценки', icon: GraduationCap },
   { id: 'homework', label: 'ДЗ', icon: CheckSquare },
-  { id: 'tests', label: 'Тесты', icon: FileText },
   { id: 'ai', label: 'ИИ-чат', icon: Bot },
 ];
 
@@ -129,14 +126,6 @@ export default function App() {
         return <Grades key={currentUser.id} />;
       case 'homework':
         return <Homework key={currentUser.id} onNavigate={handleNavigate} />;
-      case 'tests':
-        return (
-          <Placeholder
-            title="Тесты и карточки"
-            description="Повторяйте материал через простые тесты"
-            icon={FileText}
-          />
-        );
       case 'ai':
         return <AiAssistant key={currentUser.id} />;
       default:

@@ -5,7 +5,6 @@ import {
   CalendarDays,
   GraduationCap,
   CheckSquare,
-  FileText,
   Bot,
   X,
   LogOut,
@@ -34,7 +33,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'schedule', label: 'Расписание', icon: CalendarDays, description: 'Расписание уроков' },
   { id: 'grades', label: 'Оценки', icon: GraduationCap, description: 'Учёт оценок' },
   { id: 'homework', label: 'Домашние задания', icon: CheckSquare, description: 'Сортировка по приоритету' },
-  { id: 'tests', label: 'Тесты', icon: FileText, description: 'Повторение материала' },
   { id: 'ai', label: 'ИИ-чат', icon: Bot, description: 'Центр управления и учёба' }
 ];
 
