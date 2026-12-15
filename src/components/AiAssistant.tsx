@@ -1014,6 +1014,7 @@ export default function AiAssistant() {
         >
           <div className="flex items-center justify-between gap-1.5">
             <button
+            
               type="button"
               onClick={handleFlagToggle}
               aria-expanded={settingsOpen}
