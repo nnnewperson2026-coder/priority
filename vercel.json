@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/cf-ai/:path*",
+      "destination": "https://api.cloudflare.com/:path*"
+    }
+  ]
+}
