@@ -68,15 +68,21 @@ export default function App() {
       }, 500);
     };
 
+    const handleBeforeUnload = () => {
+      window.clearTimeout(debounceTimer);
+      const latestUser = getCachedActiveUser() ?? currentUser;
+      void syncUserStateToCloud(latestUser);
+    };
+
     window.addEventListener('priority:data-updated', triggerSync);
     window.addEventListener('storage', triggerSync);
-    window.addEventListener('beforeunload', triggerSync);
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       window.clearTimeout(debounceTimer);
       window.removeEventListener('priority:data-updated', triggerSync);
       window.removeEventListener('storage', triggerSync);
-      window.removeEventListener('beforeunload', triggerSync);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [currentUser]);
 

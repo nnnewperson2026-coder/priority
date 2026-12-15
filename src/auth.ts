@@ -1,5 +1,6 @@
 import type { AuthUser } from './types';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { HOMEWORK_STORAGE_KEY } from './services/aiAssistant';
 
 const ACTIVE_USER_KEY = 'priority_active_user_v1';
 const LOCAL_USERS_KEY = 'priority_local_users_v1';
@@ -9,6 +10,7 @@ export const APP_DATA_KEYS = [
   'priority_grades_rb_v1',
   'priority_quarters_archive_rb_v1',
   'priority_schedule_rb_v1',
+  HOMEWORK_STORAGE_KEY,
 ] as const;
 
 export const DATA_SYNC_EVENT = 'priority:data-updated';
@@ -120,11 +122,12 @@ export function applyAppStorageSnapshot(snapshot: Record<string, unknown> | null
     if (typeof val === 'string' && !SYSTEM_KEYS.has(key)) {
       window.localStorage.setItem(key, val);
     }
-    if (typeof window !== 'undefined') {
+  }
+
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('priority:schedule-hydrated'));
+    window.dispatchEvent(new Event(DATA_SYNC_EVENT));
   }
-  }
-  
 }
 
 export function getCachedActiveUser(): AuthUser | null {
@@ -237,15 +240,18 @@ export async function signUpWithCloud(params: {
     createdAt: Date.now(),
   };
 
-  await supabase.from('user_profiles').upsert({
-    user_id: authUser.id,
-    name: displayName,
-    username: generatedUsername,
-    avatar_url: '',
-    grade_class: '',
-    app_state: {},
-    updated_at: new Date().toISOString(),
-  });
+  await supabase.from('user_profiles').upsert(
+    {
+      user_id: authUser.id,
+      name: displayName,
+      username: generatedUsername,
+      avatar_url: '',
+      grade_class: '',
+      app_state: {},
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' }
+  );
 
   setCachedActiveUser(profile);
   return { ok: true, user: profile };
@@ -322,15 +328,18 @@ export async function signInWithCloud(params: {
   };
 
   if (!row || !row.username) {
-    await supabase.from('user_profiles').upsert({
-      user_id: data.user.id,
-      name: profile.name,
-      username: profile.username,
-      avatar_url: profile.avatarUrl || '',
-      grade_class: '',
-      app_state: row?.app_state ?? {},
-      updated_at: new Date().toISOString(),
-    });
+    await supabase.from('user_profiles').upsert(
+      {
+        user_id: data.user.id,
+        name: profile.name,
+        username: profile.username,
+        avatar_url: profile.avatarUrl || '',
+        grade_class: '',
+        app_state: row?.app_state ?? {},
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
   }
 
   setCachedActiveUser(profile);
@@ -368,7 +377,6 @@ export async function updateUserProfileCloud(
     avatarUrl: nextAvatarUrl,
   };
 
-  // Сразу сохраняем локально, чтобы при закрытии/открытии модалки данные не откатились
   setCachedActiveUser(updatedUser);
 
   if (!isSupabaseConfigured || !supabase || !currentUser.id) {
@@ -409,7 +417,6 @@ export async function updateUserProfileCloud(
     };
   }
 
-  // Также кладём имя и юзернейм в metadata Auth (без тяжёлого base64-аватара)
   await supabase.auth.updateUser({
     data: {
       name: nextName,
@@ -420,20 +427,24 @@ export async function updateUserProfileCloud(
   emitDataSyncEvent();
   return { ok: true, user: updatedUser };
 }
+
 export async function syncUserStateToCloud(user: AuthUser): Promise<{ ok: boolean; error?: string }> {
   if (!isSupabaseConfigured || !supabase || !user.id) {
     return { ok: false, error: 'Облако не настроено' };
   }
 
-  const { error } = await supabase.from('user_profiles').upsert({
-    user_id: user.id,
-    name: user.name,
-    username: user.username || normalizeUsername(getFallbackDisplayName(user.login)),
-    avatar_url: user.avatarUrl || '',
-    grade_class: user.gradeClass || '',
-    app_state: collectAppStorageSnapshot(),
-    updated_at: new Date().toISOString(),
-  });
+  const { error } = await supabase.from('user_profiles').upsert(
+    {
+      user_id: user.id,
+      name: user.name,
+      username: user.username || normalizeUsername(getFallbackDisplayName(user.login)),
+      avatar_url: user.avatarUrl || '',
+      grade_class: user.gradeClass || '',
+      app_state: collectAppStorageSnapshot(),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' }
+  );
 
   if (error) {
     return { ok: false, error: error.message };
@@ -525,7 +536,3 @@ export function exportUserSnapshot(user: AuthUser): string {
     2
   );
 }
-
-if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('priority:schedule-hydrated'));
-  }

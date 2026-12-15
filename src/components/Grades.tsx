@@ -33,7 +33,7 @@ type QuarterNum = 1 | 2 | 3 | 4;
 
 interface ArchiveItem {
   id: string;
-  quarter: QuarterNum | null; // null — если старые оценки без номера четверти
+  quarter: QuarterNum | null;
   subjectName: string;
   value: number;
   workType: string;
@@ -104,13 +104,11 @@ function roundRbGrade(avg: number): number {
 function buildDemoGradesForSubjects(
   subjectsList: readonly SubjectOption[]
 ): GradeEntry[] {
-  // Целевые четвертные оценки: 9 предметов по "9" и 7 предметов по "10" -> среднее 151 / 16 = 9.44 (~9.4)
   const targetQuarterGrades: readonly number[] = [
     9, 9, 9, 9, 9, 9, 9, 9, 9,
     10, 10, 10, 10, 10, 10, 10,
   ];
 
-  // Наборы из 2–4 оценок, дающие при округлении по правилам РБ ровно 9 или 10
   const samplesFor9: readonly (readonly number[])[] = [
     [9, 9],
     [9, 9, 8],
@@ -142,7 +140,6 @@ function buildDemoGradesForSubjects(
     const pool = desiredQ === 10 ? samplesFor10 : samplesFor9;
     let chosen = pool[idx % pool.length];
 
-    // Гарантируем, что расчётная четвертная оценка предмета совпадёт с desiredQ
     const avg =
       chosen.reduce((acc, v) => acc + v, 0) / chosen.length;
     if (roundRbGrade(avg) !== desiredQ) {
@@ -350,7 +347,6 @@ function loadArchiveGroupedByQuarter(
     // Игнорируем ошибки чтения архива
   }
 
-  // Фолбэк: если в архиве пусто, но в текущих оценках что-то есть
   if (all.length === 0 && currentGrades.length > 0) {
     currentGrades.forEach((g) => {
       all.push({
@@ -382,7 +378,6 @@ function loadArchiveGroupedByQuarter(
     }
   }
 
-  // Внутри каждой четверти сортируем по предмету, а при одинаковом предмете — по свежести
   ([1, 2, 3, 4] as const).forEach((q) => {
     byQuarter[q].sort(
       (a, b) =>
@@ -424,6 +419,15 @@ function getWorkTypeBadgeClasses(workType: string): string {
       return 'border-slate-700 bg-slate-800/70 text-slate-200';
     default:
       return 'border-slate-700 bg-slate-800/70 text-slate-200';
+  }
+}
+
+function persistGradesAndNotify(nextGrades: GradeEntry[]): void {
+  try {
+    window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify(nextGrades));
+    window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+  } catch {
+    // Игнорируем ошибки хранилища
   }
 }
 
@@ -479,14 +483,6 @@ export default function Grades() {
     ? selectedSubjectId
     : subjects[0]?.id ?? '';
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify(grades));
-    } catch {
-      // Игнорируем ошибки хранилища
-    }
-  }, [grades]);
-
   const handleGradeInputChange = (raw: string) => {
     setGradeInput(raw);
     if (formError) setFormError(null);
@@ -527,18 +523,27 @@ export default function Grades() {
       createdAt: now,
     };
 
-    setGrades((prev) => [newEntry, ...prev]);
+    setGrades((prev) => {
+      const next = [newEntry, ...prev];
+      persistGradesAndNotify(next);
+      return next;
+    });
     setComment('');
     setFormError(null);
   };
 
   const handleDeleteGrade = (id: string) => {
-    setGrades((prev) => prev.filter((item) => item.id !== id));
+    setGrades((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      persistGradesAndNotify(next);
+      return next;
+    });
   };
 
   const handleLoadDemoGrades = () => {
     const demoList = buildDemoGradesForSubjects(subjects);
     setGrades(demoList);
+    persistGradesAndNotify(demoList);
     setFilterSubjectId('ALL');
     setSearchQuery('');
     setFormError(null);
@@ -802,7 +807,7 @@ export default function Grades() {
             </div>
           </div>
           <div className="h-8 w-px bg-slate-800" />
-          <div><div>
+          <div>
             <div className="text-[11px] uppercase tracking-wider text-slate-400">
               Средний по четвертям
             </div>
@@ -810,19 +815,16 @@ export default function Grades() {
               {journalStats.average !== null ? journalStats.average.toFixed(2) : '—'}
             </div>
           </div>
-          </div>
           <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handleLoadDemoGrades}
-            className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-950/50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Загрузить демо данные</span>
-          </button>
-
-          
-        </div>
+            <button
+              type="button"
+              onClick={handleLoadDemoGrades}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-950/50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Загрузить демо данные</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1086,7 +1088,6 @@ export default function Grades() {
         </div>
       )}
 
-      {/* Кнопка «Архив» в самом низу раздела */}
       <div className="flex justify-center pt-2">
         <button
           type="button"

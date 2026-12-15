@@ -87,9 +87,6 @@ function parseGrade1to10OrNull(raw: string): number | null {
   return clampGrade1to10(num);
 }
 
-/**
- * Правило округления 10-балльной шкалы РБ: дробная часть >= 0.5 округляется вверх
- */
 function roundRb(value: number): number {
   const floor = Math.floor(value);
   const fraction = value - floor;
@@ -109,10 +106,6 @@ function calcAverageRounded(values: readonly number[]): {
   };
 }
 
-/**
- * Считает годовую оценку по 4 четвертям (среднее арифметическое с округлением от 0.5 вверх).
- * Возвращает null, если хотя бы одна четверть по предмету отсутствует.
- */
 function calcFinalYearFromFourQuarters(item: SubjectItem): number | null {
   if (
     item.q1 === null ||
@@ -133,7 +126,6 @@ function normalizeCompletedQuarters(raw: unknown): QuarterNumber[] {
       set.add(item);
     }
   }
-  // Нормализуем к строгой последовательности 1 -> 2 -> 3 -> 4 без пропусков
   const ordered: QuarterNumber[] = [];
   for (const q of ALL_QUARTERS) {
     if (set.has(q)) {
@@ -353,7 +345,6 @@ function readLiveSummaryFromStorage(): LiveStorageSummary {
     .map((s) => s.targetGrade)
     .filter((g): g is number => typeof g === 'number' && Number.isFinite(g));
 
-  // Среднее по четвертным оценкам предметов из текущего журнала
   const liveQuarterGrades: number[] = [];
   currentBySubject.forEach((vals) => {
     if (vals.length > 0) {
@@ -361,8 +352,6 @@ function readLiveSummaryFromStorage(): LiveStorageSummary {
       liveQuarterGrades.push(roundRb(avg));
     }
   });
-
-
 
   const hasCalculatedYearGrades = yearVals.length > 0;
   const currentQuarterAvg =
@@ -585,7 +574,6 @@ export default function Subjects() {
         subjects,
       };
       window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(payload));
-      window.dispatchEvent(new Event(DATA_SYNC_EVENT));
       notifyDataUpdated();
     } catch {
       // Игнорируем ошибки хранилища
@@ -693,10 +681,6 @@ export default function Subjects() {
     notifyDataUpdated();
   };
 
-  /**
-   * Завершение только текущей активной четверти (1 -> 2 -> 3 -> 4).
-   * Повторное закрытие уже завершённой четверти невозможно.
-   */
   const handleConfirmCloseActiveQuarter = () => {
     if (activeQuarter === null || completedQuarters.includes(activeQuarter)) {
       setIsConfirmCloseOpen(false);
@@ -796,9 +780,6 @@ export default function Subjects() {
     );
   };
 
-  /**
-   * Подсчёт годового балла доступен только после завершения всех 4 четвертей
-   */
   const handleCalculateYearGrades = () => {
     if (!allFourQuartersCompleted) return;
 
@@ -865,7 +846,6 @@ export default function Subjects() {
     };
   }, [subjects, yearCalculated, desiredAverage, rawCurrentGrades.length, archivedCount]);
 
-  
   const quarterAverages = useMemo(() => {
     return ALL_QUARTERS.map((qNum) => {
       const qKey = QUARTER_KEYS[qNum];
@@ -920,7 +900,6 @@ export default function Subjects() {
 
   return (
     <div className="space-y-6">
-      {/* Шапка раздела */}
       <div className="flex flex-col justify-between gap-4 pl-14 sm:pl-16 md:flex-row md:items-end md:pl-0">
         <div>
           <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
@@ -934,7 +913,6 @@ export default function Subjects() {
             Последовательное закрытие четвертей по оценкам из «Оценок» и расчёт года после 4-й четверти
           </p>
         </div>
-
 
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
           <button
@@ -959,15 +937,12 @@ export default function Subjects() {
         </div>
       </div>
 
-      {/* Блок желаемого СБ и расчётного среднего балла */}
-      {/* Блок желаемого СБ и расчётного среднего балла */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Желаемый средний балл
             </span>
-
           </div>
 
           <div className="mt-3 flex items-center gap-3">
@@ -1066,7 +1041,6 @@ export default function Subjects() {
         </div>
       </div>
 
-      {/* Последовательное закрытие четвертей (1 -> 2 -> 3 -> 4) и подсчёт года */}
       <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
           <div className="space-y-1">
@@ -1134,7 +1108,6 @@ export default function Subjects() {
               );
             })}
 
-            {/* Кнопка подсчёта годового балла — активна только после завершения всех 4 четвертей */}
             <button
               type="button"
               disabled={!allFourQuartersCompleted}
@@ -1161,7 +1134,6 @@ export default function Subjects() {
           </div>
         </div>
 
-        {/* Подтверждение завершения активной четверти */}
         {isConfirmCloseOpen && activeQuarter !== null && (
           <div className="flex flex-col justify-between gap-4 rounded-xl border border-amber-500/35 bg-amber-950/20 p-4 sm:flex-row sm:items-center">
             <div className="space-y-1 text-xs text-slate-200">
@@ -1203,7 +1175,6 @@ export default function Subjects() {
         )}
       </div>
 
-      {/* Форма добавления нового предмета */}
       <form
         onSubmit={handleAddSubject}
         className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:flex-row sm:items-end"
@@ -1253,7 +1224,6 @@ export default function Subjects() {
         </button>
       </form>
 
-      {/* Таблица предметов */}
       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
         <div className="border-b border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs text-slate-400">
           Четверти <strong className="text-slate-200">1–4 четв.</strong> не вводятся вручную:
@@ -1417,7 +1387,7 @@ export default function Subjects() {
           </table>
         </div>
       </div>
-              {/* Средний балл по каждой четверти внизу раздела */}
+
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
