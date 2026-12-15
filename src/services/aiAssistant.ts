@@ -1,0 +1,649 @@
+import type {
+  AiAction,
+  GradeEntry,
+  HomeworkItem,
+  HomeworkPriority,
+  WorkType,
+} from '../types';
+
+const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
+const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
+const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
+const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
+export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
+const DATA_SYNC_EVENT = 'priority:data-updated';
+const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
+
+const BASE_DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница'];
+const ALL_DAYS = [...BASE_DAYS, 'Суббота'];
+const LESSONS_PER_DAY = 8;
+
+const WORK_TYPES: readonly WorkType[] = [
+  'Контрольная работа',
+  'Самостоятельная работа',
+  'Ответ у доски',
+  'Домашнее задание',
+  'Тест / диктант',
+];
+
+const DAY_NAME_TO_JS_DAY: Record<string, number> = {
+  Понедельник: 1,
+  Вторник: 2,
+  Среда: 3,
+  Четверг: 4,
+  Пятница: 5,
+  Суббота: 6,
+};
+
+function safeStr(val: unknown): string {
+  return typeof val === 'string' ? val : '';
+}
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatIsoDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function clamp1to10(val: number): number {
+  const num = Number.isFinite(val) ? val : 5;
+  const rounded = Math.round(num);
+  if (rounded < 1) return 1;
+  if (rounded > 10) return 10;
+  return rounded;
+}
+
+function normalizeWorkType(raw?: unknown): WorkType {
+  const str = safeStr(raw);
+  if (str && (WORK_TYPES as readonly string[]).includes(str)) {
+    return str as WorkType;
+  }
+  return 'Тест / диктант';
+}
+
+function normalizePriority(raw?: unknown): HomeworkPriority {
+  const str = safeStr(raw);
+  if (str === 'high' || str === 'medium' || str === 'low') {
+    return str;
+  }
+  return 'medium';
+}
+
+function notifyDataUpdated(): void {
+  try {
+    window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadHomeworkFromStorage(): HomeworkItem[] {
+  try {
+    const raw = window.localStorage.getItem(HOMEWORK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is HomeworkItem =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as HomeworkItem).id === 'string' &&
+        typeof (item as HomeworkItem).task === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveHomeworkToStorage(items: HomeworkItem[]): void {
+  try {
+    window.localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(items));
+    notifyDataUpdated();
+  } catch {
+    // ignore
+  }
+}
+
+function buildStudentContextText(): string {
+  let subjectsSummary = 'Нет данных о предметах';
+  let subjectNames: string[] = [];
+
+  try {
+    const rawSubjects = window.localStorage.getItem(SUBJECTS_STORAGE_KEY);
+    if (rawSubjects) {
+      const parsed = JSON.parse(rawSubjects) as {
+        desiredAverage?: number;
+        subjects?: Array<{
+          name?: string;
+          q1?: number | null;
+          q2?: number | null;
+          q3?: number | null;
+          q4?: number | null;
+          yearGrade?: number | null;
+          targetGrade?: number | null;
+        }>;
+      };
+      if (Array.isArray(parsed.subjects)) {
+        subjectNames = parsed.subjects
+          .map((s) => safeStr(s.name).trim())
+          .filter((n): n is string => Boolean(n));
+        subjectsSummary = JSON.stringify({
+          desiredAverage: parsed.desiredAverage ?? null,
+          subjects: parsed.subjects.map((s) => ({
+            name: safeStr(s.name),
+            q1: s.q1 ?? null,
+            q2: s.q2 ?? null,
+            q3: s.q3 ?? null,
+            q4: s.q4 ?? null,
+            yearGrade: s.yearGrade ?? null,
+            targetGrade: s.targetGrade ?? null,
+          })),
+        });
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let recentGrades: Array<{
+    subjectName: string;
+    value: number;
+    workType: string;
+    comment: string;
+    date: string;
+  }> = [];
+  try {
+    const rawGrades = window.localStorage.getItem(GRADES_STORAGE_KEY);
+    if (rawGrades) {
+      const parsed = JSON.parse(rawGrades) as GradeEntry[];
+      if (Array.isArray(parsed)) {
+        recentGrades = parsed.slice(0, 25).map((g) => ({
+          subjectName: safeStr(g.subjectName),
+          value: Number(g.value) || 0,
+          workType: safeStr(g.workType),
+          comment: safeStr(g.comment),
+          date: safeStr(g.date),
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let scheduleSummary = '{}';
+  let saturdayEnabled = false;
+  try {
+    saturdayEnabled =
+      window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true';
+    const rawSchedule = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+    if (rawSchedule) {
+      scheduleSummary = rawSchedule;
+    }
+  } catch {
+    // ignore
+  }
+
+  const homework = loadHomeworkFromStorage().filter((h) => !h.completed);
+
+  return [
+    `Сегодняшняя дата: ${getTodayIsoDate()}`,
+    `Суббота в расписании включена: ${saturdayEnabled ? 'да' : 'нет'}`,
+    `Список предметов пользователя: ${subjectNames.join(', ') || 'стандартный набор РБ'}`,
+    `Предметы, четверти и цели: ${subjectsSummary}`,
+    `Последние оценки (10-балльная шкала РБ): ${JSON.stringify(recentGrades)}`,
+    `Расписание уроков (слоты 1..8): ${scheduleSummary}`,
+    `Активные домашние задания: ${JSON.stringify(homework)}`,
+  ].join('\n');
+}
+
+function matchSubject(
+  rawName: unknown,
+  subjectsList: Array<{ id: string; name: string }>
+): { id: string; name: string } {
+  const clean = safeStr(rawName).trim();
+  const lower = clean.toLowerCase();
+  if (!clean) {
+    return { id: 'subj-item', name: 'Предмет' };
+  }
+
+  const exact = subjectsList.find((s) => safeStr(s.name).toLowerCase() === lower);
+  if (exact) return exact;
+
+  const partial = subjectsList.find((s) => {
+    const sLower = safeStr(s.name).toLowerCase();
+    return sLower && (sLower.includes(lower) || lower.includes(sLower));
+  });
+  if (partial) return partial;
+
+  return {
+    id: `subj-${lower.replace(/[^a-zа-яё0-9]+/gi, '-') || 'item'}`,
+    name: clean,
+  };
+}
+
+function normalizeDayName(rawDay: unknown): string | null {
+  const clean = safeStr(rawDay).trim().toLowerCase();
+  const map: Record<string, string> = {
+    пн: 'Понедельник',
+    понедельник: 'Понедельник',
+    вт: 'Вторник',
+    вторник: 'Вторник',
+    ср: 'Среда',
+    среда: 'Среда',
+    чт: 'Четверг',
+    четверг: 'Четверг',
+    пт: 'Пятница',
+    пятница: 'Пятница',
+    сб: 'Суббота',
+    суббота: 'Суббота',
+  };
+  return map[clean] ?? null;
+}
+
+function isSaturdayEnabledForLesson(): boolean {
+  try {
+    return window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function readScheduleMapForLesson(): Record<string, unknown> {
+  try {
+    const rawSched = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+    if (!rawSched) return {};
+    const parsed: unknown = JSON.parse(rawSched);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function resolveNextLessonDateForSubject(subjectName: string): string {
+  const cleanSubject = safeStr(subjectName).trim().toLowerCase();
+  const todayStr = getTodayIsoDate();
+  if (!cleanSubject) return todayStr;
+
+  const saturdayEnabled = isSaturdayEnabledForLesson();
+  const scheduleObj = readScheduleMapForLesson();
+  const activeDays = saturdayEnabled ? ALL_DAYS : BASE_DAYS;
+  const lessonDaysJs = new Set<number>();
+
+  for (const dayName of activeDays) {
+    const jsDay = DAY_NAME_TO_JS_DAY[dayName];
+    const slots = scheduleObj[dayName];
+    if (typeof jsDay === 'number' && Array.isArray(slots)) {
+      const hasSubject = slots.some((slot) => {
+        if (typeof slot !== 'string') return false;
+        const normalizedSlot = slot.trim().toLowerCase();
+        if (!normalizedSlot) return false;
+        return (
+          normalizedSlot === cleanSubject ||
+          normalizedSlot.includes(cleanSubject) ||
+          cleanSubject.includes(normalizedSlot)
+        );
+      });
+      if (hasSubject) {
+        lessonDaysJs.add(jsDay);
+      }
+    }
+  }
+
+  if (lessonDaysJs.size === 0) {
+    return todayStr;
+  }
+
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  for (let offset = 1; offset <= 14; offset += 1) {
+    const candidate = new Date(start);
+    candidate.setDate(start.getDate() + offset);
+    if (lessonDaysJs.has(candidate.getDay())) {
+      return formatIsoDate(candidate);
+    }
+  }
+
+  return todayStr;
+}
+
+export function applyAiActions(actions: readonly AiAction[]): string[] {
+  const appliedLogs: string[] = [];
+  if (!Array.isArray(actions) || actions.length === 0) return appliedLogs;
+
+  let subjectsObj: {
+    desiredAverage: number;
+    completedQuarters: number[];
+    yearCalculated: boolean;
+    subjects: Array<{
+      id: string;
+      name: string;
+      q1: number | null;
+      q2: number | null;
+      q3: number | null;
+      q4: number | null;
+      yearGrade: number | null;
+      targetGrade: number | null;
+    }>;
+  } = {
+    desiredAverage: 8,
+    completedQuarters: [],
+    yearCalculated: false,
+    subjects: [],
+  };
+
+  try {
+    const raw = window.localStorage.getItem(SUBJECTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        subjectsObj = {
+          desiredAverage:
+            typeof parsed.desiredAverage === 'number' ? parsed.desiredAverage : 8,
+          completedQuarters: Array.isArray(parsed.completedQuarters)
+            ? parsed.completedQuarters
+            : [],
+          yearCalculated: Boolean(parsed.yearCalculated),
+          subjects: Array.isArray(parsed.subjects) ? parsed.subjects : [],
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let gradesList: GradeEntry[] = [];
+  try {
+    const rawGrades = window.localStorage.getItem(GRADES_STORAGE_KEY);
+    if (rawGrades) {
+      const parsed = JSON.parse(rawGrades);
+      if (Array.isArray(parsed)) gradesList = parsed;
+    }
+  } catch {
+    // ignore
+  }
+
+  const scheduleObj: Record<string, string[]> = Object.fromEntries(
+    ALL_DAYS.map((d) => [d, Array.from({ length: LESSONS_PER_DAY }, () => '')])
+  );
+  try {
+    const rawSched = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+    if (rawSched) {
+      const parsed = JSON.parse(rawSched) as Record<string, unknown>;
+      for (const d of ALL_DAYS) {
+        const list = parsed?.[d];
+        scheduleObj[d] = Array.isArray(list)
+          ? Array.from({ length: LESSONS_PER_DAY }, (_, i) =>
+              typeof list[i] === 'string' ? list[i] : ''
+            )
+          : Array.from({ length: LESSONS_PER_DAY }, () => '');
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let homeworkList = loadHomeworkFromStorage();
+  let subjectsChanged = false;
+  let gradesChanged = false;
+  let homeworkChanged = false;
+  let scheduleChanged = false;
+
+  for (const action of actions) {
+    if (!action || typeof action !== 'object') continue;
+
+    if (action.type === 'add_grade') {
+      const val = clamp1to10(Number(action.value));
+      const matched = matchSubject(action.subjectName, subjectsObj.subjects);
+      const rawDate = safeStr(action.date).trim();
+      const entry: GradeEntry = {
+        id: `ai-grade-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        subjectId: matched.id,
+        subjectName: matched.name,
+        value: val,
+        workType: normalizeWorkType(action.workType),
+        comment: safeStr(action.comment).trim() || 'Добавлено через ИИ-чат',
+        date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayIsoDate(),
+        createdAt: Date.now(),
+      };
+      gradesList = [entry, ...gradesList];
+      gradesChanged = true;
+      appliedLogs.push(`Оценка ${val} по «${matched.name}» добавлена в журнал.`);
+    }
+
+    if (action.type === 'add_homework') {
+      const matched = matchSubject(action.subjectName, subjectsObj.subjects);
+      const rawDueDate = safeStr(action.dueDate).trim();
+      const resolvedDueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDueDate)
+        ? rawDueDate
+        : resolveNextLessonDateForSubject(matched.name);
+      const taskText = safeStr(action.task).trim();
+      const reasonText = safeStr(action.reason).trim();
+      const item: HomeworkItem = {
+        id: `ai-hw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        subjectName: matched.name,
+        task: taskText,
+        dueDate: resolvedDueDate,
+        priority: normalizePriority(action.priority),
+        reason: reasonText || undefined,
+        completed: false,
+        createdAt: Date.now(),
+      };
+      if (item.task) {
+        homeworkList = [item, ...homeworkList];
+        homeworkChanged = true;
+        appliedLogs.push(
+          `ДЗ по «${matched.name}» записано на ${item.dueDate}: ${item.task}.`
+        );
+      }
+    }
+
+    if (action.type === 'set_target_grade') {
+      const target = clamp1to10(Number(action.targetGrade));
+      const rawSubj = safeStr(action.subjectName).trim();
+      if (rawSubj) {
+        const matched = matchSubject(rawSubj, subjectsObj.subjects);
+        subjectsObj.subjects = subjectsObj.subjects.map((s) =>
+          s.id === matched.id || s.name === matched.name
+            ? { ...s, targetGrade: target }
+            : s
+        );
+        subjectsChanged = true;
+        appliedLogs.push(`Цель по «${matched.name}» изменена на ${target}.`);
+      } else {
+        subjectsObj.desiredAverage = target;
+        subjectsChanged = true;
+        appliedLogs.push(`Желаемый средний балл обновлён до ${target}.`);
+      }
+    }
+
+    if (action.type === 'set_schedule_lesson') {
+      const dayName = normalizeDayName(action.day);
+      const slotIdx = Number(action.lessonNumber) - 1;
+      if (dayName && Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < LESSONS_PER_DAY) {
+        const subjTitle = safeStr(action.subjectName).trim();
+        const matched = subjTitle
+          ? matchSubject(subjTitle, subjectsObj.subjects).name
+          : '';
+        const currentDayArr =
+          scheduleObj[dayName] ??
+          Array.from({ length: LESSONS_PER_DAY }, () => '');
+        currentDayArr[slotIdx] = matched;
+        scheduleObj[dayName] = currentDayArr;
+        scheduleChanged = true;
+
+        if (dayName === 'Суббота' && matched) {
+          try {
+            window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, 'true');
+          } catch {
+            // ignore
+          }
+        }
+        appliedLogs.push(
+          matched
+            ? `Расписание: ${dayName}, ${slotIdx + 1}-й урок → «${matched}».`
+            : `Расписание: ${dayName}, ${slotIdx + 1}-й урок очищен.`
+        );
+      }
+    }
+  }
+
+  try {
+    if (gradesChanged) {
+      window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify(gradesList));
+    }
+    if (homeworkChanged) {
+      window.localStorage.setItem(
+        HOMEWORK_STORAGE_KEY,
+        JSON.stringify(homeworkList)
+      );
+    }
+    if (subjectsChanged) {
+      window.localStorage.setItem(
+        SUBJECTS_STORAGE_KEY,
+        JSON.stringify(subjectsObj)
+      );
+    }
+    if (scheduleChanged) {
+      window.localStorage.setItem(
+        SCHEDULE_STORAGE_KEY,
+        JSON.stringify(scheduleObj)
+      );
+      window.dispatchEvent(new Event(SCHEDULE_HYDRATED_EVENT));
+    }
+  } catch {
+    // ignore
+  }
+
+  if (gradesChanged || homeworkChanged || subjectsChanged || scheduleChanged) {
+    notifyDataUpdated();
+  }
+
+  return appliedLogs;
+}
+
+function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } {
+  const trimmed = safeStr(text).trim();
+  if (!trimmed) {
+    return { reply: '', actions: [] };
+  }
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? safeStr(fenceMatch[1]).trim() : trimmed;
+
+  try {
+    const parsed = JSON.parse(candidate) as {
+      reply?: unknown;
+      actions?: unknown;
+    };
+    if (parsed && typeof parsed === 'object') {
+      const parsedReply = safeStr(parsed.reply).trim();
+      const reply = parsedReply || trimmed;
+      const actions = Array.isArray(parsed.actions)
+        ? (parsed.actions as AiAction[])
+        : [];
+      return { reply, actions };
+    }
+  } catch {
+    // ignore
+  }
+
+  return { reply: trimmed, actions: [] };
+}
+
+export async function sendAiMessage(
+  userMessage: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>
+): Promise<{ reply: string; appliedLogs: string[] }> {
+  const apiKey = safeStr(import.meta.env.VITE_GEMINI_API_KEY).trim();
+  if (!apiKey) {
+    throw new Error(
+      'Не найден VITE_GEMINI_API_KEY в .env.local. Добавь ключ Gemini API и пересобери проект.'
+    );
+  }
+
+  const contextText = buildStudentContextText();
+  const systemInstruction = [
+    'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
+    'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
+    'Твоя задача: разбирать параграфы/темы без тупой зубрёжки, давать мини-тесты и карточки, расставлять приоритеты по баллам и целям, а также менять данные через actions.',
+    'Всегда отвечай СТРОГО в формате JSON:',
+    '{"reply":"ответ пользователю на русском","actions":[...]}',
+    'Допустимые элементы в "actions":',
+    'Если ученик не указал конкретную дату сдачи ДЗ, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
+    '- {"type":"add_grade","subjectName":"...","value":8,"workType":"Тест / диктант","comment":"...","date":"YYYY-MM-DD"}',
+    '- {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low","reason":"..."} (поле "dueDate":"YYYY-MM-DD" добавляй ТОЛЬКО если ученик явно назвал дату сдачи)',
+    '- {"type":"set_target_grade","subjectName":"опционально","targetGrade":8}',
+    '- {"type":"set_schedule_lesson","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessonNumber":1,"subjectName":"..."}',
+    '',
+    'КОНТЕКСТ УЧЕНИКА:',
+    contextText,
+  ].join('\n');
+
+  const contents = [
+    ...history.slice(-8).map((msg) => ({
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: safeStr(msg.text) }],
+    })),
+    {
+      role: 'user',
+      parts: [{ text: safeStr(userMessage) }],
+    },
+  ];
+
+  const model = 'gemini-3.5-flash-lite';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents,
+      generationConfig: {
+        temperature: 0.4,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(
+      `Ошибка Gemini API (${response.status}): ${errText.slice(0, 200)}`
+    );
+  }
+
+  const data = (await response.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+
+  const rawText =
+    data.candidates?.[0]?.content?.parts
+      ?.map((p) => safeStr(p?.text))
+      .join('')
+      .trim() || '';
+
+  if (!rawText) {
+    throw new Error('Модель вернула пустой ответ.');
+  }
+
+  const { reply, actions } = extractJsonBlock(rawText);
+  const appliedLogs = applyAiActions(actions);
+
+  return { reply, appliedLogs };
+}
