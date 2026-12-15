@@ -1,16 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bot, CheckCircle2, Send, Sparkles, Trash2 } from 'lucide-react';
 import type { HomeworkItem } from '../types';
 import {
+  getAvailableAiProviders,
   loadHomeworkFromStorage,
+  loadSelectedAiProvider,
   saveHomeworkToStorage,
+  saveSelectedAiProvider,
   sendAiMessage,
+  type AiProviderId,
 } from '../services/aiAssistant';
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  providerLabel?: string;
   appliedLogs?: string[];
 }
 
@@ -28,7 +33,25 @@ function makeMsgId(prefix: 'u' | 'a'): string {
   return `${prefix}-${msgSeq}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function formatChatText(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+}
+
 export default function AiAssistant() {
+  const providers = useMemo(() => getAvailableAiProviders(), []);
+  const [selectedProvider, setSelectedProvider] = useState<AiProviderId>(() =>
+    loadSelectedAiProvider()
+  );
+
+  const activeProviderMeta = useMemo(
+    () =>
+      providers.find((p) => p.id === selectedProvider) ?? providers[0],
+    [providers, selectedProvider]
+  );
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -43,6 +66,12 @@ export default function AiAssistant() {
   const [homework, setHomework] = useState<HomeworkItem[]>(() =>
     loadHomeworkFromStorage()
   );
+
+  const handleProviderChange = (nextProvider: AiProviderId) => {
+    setSelectedProvider(nextProvider);
+    saveSelectedAiProvider(nextProvider);
+    setError(null);
+  };
 
   const toggleHomeworkDone = (id: string) => {
     const next = homework.map((item) =>
@@ -78,7 +107,8 @@ export default function AiAssistant() {
     try {
       const result = await sendAiMessage(
         content,
-        nextHistory.map((m) => ({ role: m.role, text: m.text }))
+        nextHistory.map((m) => ({ role: m.role, text: m.text })),
+        selectedProvider
       );
       setMessages((prev) => [
         ...prev,
@@ -86,6 +116,7 @@ export default function AiAssistant() {
           id: makeMsgId('a'),
           role: 'assistant',
           text: result.reply,
+          providerLabel: activeProviderMeta?.label,
           appliedLogs: result.appliedLogs,
         },
       ]);
@@ -129,6 +160,37 @@ export default function AiAssistant() {
             </p>
           </div>
         </div>
+
+        <div className="flex flex-col items-start sm:items-end">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="ai-provider-select"
+              className="text-xs text-slate-400"
+            >
+              Модель:
+            </label>
+            <select
+              id="ai-provider-select"
+              value={selectedProvider}
+              onChange={(e) =>
+                handleProviderChange(e.target.value as AiProviderId)
+              }
+              className="cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 outline-none transition hover:border-emerald-500/50 focus:border-emerald-500"
+            >
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label} ({p.modelName})
+                  {p.configured ? '' : ' • нет ключа'}
+                </option>
+              ))}
+            </select>
+          </div>
+          {activeProviderMeta && (
+            <span className="mt-1 text-[11px] text-slate-500">
+              {activeProviderMeta.networkHint}
+            </span>
+          )}
+        </div>
       </header>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -143,7 +205,12 @@ export default function AiAssistant() {
                     : 'mr-4 border border-slate-800 bg-slate-950/80 text-slate-200'
                 }`}
               >
-                <p className="whitespace-pre-wrap">{msg.text}</p>
+                {msg.role === 'assistant' && msg.providerLabel && (
+                  <p className="mb-1 text-[11px] text-slate-500">
+                    {msg.providerLabel}
+                  </p>
+                )}
+                <p className="whitespace-pre-wrap">{formatChatText(msg.text)}</p>
                 {msg.appliedLogs && msg.appliedLogs.length > 0 && (
                   <div className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-xs text-emerald-300">
                     {msg.appliedLogs.map((log, idx) => (

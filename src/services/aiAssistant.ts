@@ -6,13 +6,32 @@ import type {
   WorkType,
 } from '../types';
 
+export type AiProviderId = 'cloudflare' | 'cohere' | 'gemini';
+
+export interface AiProviderOption {
+  id: AiProviderId;
+  label: string;
+  modelName: string;
+  configured: boolean;
+  networkHint: string;
+}
+
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
 const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
+export const SELECTED_AI_PROVIDER_STORAGE_KEY = 'priority_ai_provider_v1';
 const DATA_SYNC_EVENT = 'priority:data-updated';
 const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
+
+const DEFAULT_CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const DEFAULT_COHERE_MODEL = 'command-a-03-2025';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
+const COHERE_CHAT_COMPLETIONS_URL =
+  'https://api.cohere.com/compatibility/v1/chat/completions';
+const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 const BASE_DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница'];
 const ALL_DAYS = [...BASE_DAYS, 'Суббота'];
@@ -37,6 +56,14 @@ const DAY_NAME_TO_JS_DAY: Record<string, number> = {
 
 function safeStr(val: unknown): string {
   return typeof val === 'string' ? val : '';
+}
+
+function unescapeEscapedNewlines(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '  ');
 }
 
 function getTodayIsoDate(): string {
@@ -81,6 +108,71 @@ function normalizePriority(raw?: unknown): HomeworkPriority {
 function notifyDataUpdated(): void {
   try {
     window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+  } catch {
+    // ignore
+  }
+}
+
+export function getAvailableAiProviders(): AiProviderOption[] {
+  const cfAccountId = safeStr(import.meta.env.VITE_CF_ACCOUNT_ID).trim();
+  const cfApiToken = safeStr(import.meta.env.VITE_CF_API_TOKEN).trim();
+  const cfModel = safeStr(import.meta.env.VITE_CF_AI_MODEL).trim() || DEFAULT_CF_MODEL;
+
+  const cohereKey = safeStr(import.meta.env.VITE_COHERE_API_KEY).trim();
+  const cohereModel =
+    safeStr(import.meta.env.VITE_COHERE_MODEL).trim() || DEFAULT_COHERE_MODEL;
+
+  const geminiKey = safeStr(import.meta.env.VITE_GEMINI_API_KEY).trim();
+  const geminiModel =
+    safeStr(import.meta.env.VITE_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+
+  return [
+    {
+      id: 'cloudflare',
+      label: 'Cloudflare Workers AI',
+      modelName: cfModel,
+      configured: Boolean(cfAccountId && cfApiToken),
+      networkHint: 'Работает без VPN',
+    },
+    {
+      id: 'cohere',
+      label: 'Cohere',
+      modelName: cohereModel,
+      configured: Boolean(cohereKey),
+      networkHint: 'Требуется VPN',
+    },
+    {
+      id: 'gemini',
+      label: 'Google Gemini',
+      modelName: geminiModel,
+      configured: Boolean(geminiKey),
+      networkHint: 'Требуется VPN',
+    },
+  ];
+}
+
+export function loadSelectedAiProvider(): AiProviderId {
+  const providers = getAvailableAiProviders();
+  try {
+    const saved = window.localStorage.getItem(SELECTED_AI_PROVIDER_STORAGE_KEY);
+    if (
+      saved === 'cloudflare' ||
+      saved === 'cohere' ||
+      saved === 'gemini'
+    ) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+
+  const firstConfigured = providers.find((p) => p.configured);
+  return firstConfigured ? firstConfigured.id : 'cloudflare';
+}
+
+export function saveSelectedAiProvider(provider: AiProviderId): void {
+  try {
+    window.localStorage.setItem(SELECTED_AI_PROVIDER_STORAGE_KEY, provider);
   } catch {
     // ignore
   }
@@ -533,6 +625,89 @@ export function applyAiActions(actions: readonly AiAction[]): string[] {
   return appliedLogs;
 }
 
+function rescueReplyFromMalformedJson(raw: string): string | null {
+  const keyMatch = raw.match(/"reply"\s*:\s*"/);
+  if (!keyMatch || keyMatch.index === undefined) return null;
+
+  const startIdx = keyMatch.index + keyMatch[0].length;
+  let out = '';
+  let escaping = false;
+
+  for (let i = startIdx; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (escaping) {
+      if (ch === 'n') out += '\n';
+      else if (ch === 'r') out += '';
+      else if (ch === 't') out += '  ';
+      else out += ch;
+      escaping = false;
+      continue;
+    }
+
+    if (ch === '\\') {
+      escaping = true;
+      continue;
+    }
+
+    if (ch === '"') {
+      const rest = raw.slice(i + 1).trimStart();
+      if (rest.startsWith(',') || rest.startsWith('}')) {
+        return out.trim();
+      }
+      out += '"';
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return out.trim() || null;
+}
+
+function rescueActionsFromMalformedJson(raw: string): AiAction[] {
+  const actionsIdx = raw.indexOf('"actions"');
+  if (actionsIdx === -1) return [];
+  const arrStart = raw.indexOf('[', actionsIdx);
+  if (arrStart === -1) return [];
+
+  let depth = 0;
+  let inString = false;
+  let escaping = false;
+
+  for (let i = arrStart; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+      } else if (ch === '\\') {
+        escaping = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        const slice = raw.slice(arrStart, i + 1);
+        try {
+          const parsed = JSON.parse(slice);
+          return Array.isArray(parsed) ? (parsed as AiAction[]) : [];
+        } catch {
+          return [];
+        }
+      }
+    }
+  }
+
+  return [];
+}
+
 function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } {
   const trimmed = safeStr(text).trim();
   if (!trimmed) {
@@ -547,38 +722,39 @@ function extractJsonBlock(text: string): { reply: string; actions: AiAction[] } 
       actions?: unknown;
     };
     if (parsed && typeof parsed === 'object') {
-      const parsedReply = safeStr(parsed.reply).trim();
-      const reply = parsedReply || trimmed;
+      const parsedReply = unescapeEscapedNewlines(safeStr(parsed.reply)).trim();
       const actions = Array.isArray(parsed.actions)
         ? (parsed.actions as AiAction[])
         : [];
-      return { reply, actions };
+      if (parsedReply) {
+        return { reply: parsedReply, actions };
+      }
     }
   } catch {
     // ignore
   }
 
-  return { reply: trimmed, actions: [] };
-}
-
-export async function sendAiMessage(
-  userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }>
-): Promise<{ reply: string; appliedLogs: string[] }> {
-  const apiKey = safeStr(import.meta.env.VITE_GEMINI_API_KEY).trim();
-  if (!apiKey) {
-    throw new Error(
-      'Не найден VITE_GEMINI_API_KEY в .env.local. Добавь ключ Gemini API и пересобери проект.'
-    );
+  const rescuedReply = rescueReplyFromMalformedJson(candidate);
+  const rescuedActions = rescueActionsFromMalformedJson(candidate);
+  if (rescuedReply) {
+    return { reply: rescuedReply, actions: rescuedActions };
   }
 
+  return {
+    reply: unescapeEscapedNewlines(trimmed),
+    actions: rescuedActions,
+  };
+}
+
+function buildSystemInstruction(): string {
   const contextText = buildStudentContextText();
-  const systemInstruction = [
+  return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
     'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
     'Твоя задача: разбирать параграфы/темы без тупой зубрёжки, давать мини-тесты и карточки, расставлять приоритеты по баллам и целям, а также менять данные через actions.',
-    'Всегда отвечай СТРОГО в формате JSON:',
+    'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
     '{"reply":"ответ пользователю на русском","actions":[...]}',
+    'В поле "reply" красиво оформляй разборы, списки и мини-тесты с переносами строк (\\n), чтобы каждый вопрос и вариант ответа шли с новой строки. Формулируй условия задач компактно и чётко (без лишней воды), чтобы весь ответ полностью помещался в лимит.',
     'Допустимые элементы в "actions":',
     'Если ученик не указал конкретную дату сдачи ДЗ, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
     '- {"type":"add_grade","subjectName":"...","value":8,"workType":"Тест / диктант","comment":"...","date":"YYYY-MM-DD"}',
@@ -589,6 +765,135 @@ export async function sendAiMessage(
     'КОНТЕКСТ УЧЕНИКА:',
     contextText,
   ].join('\n');
+}
+
+async function callCloudflareProvider(
+  userMessage: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  systemInstruction: string
+): Promise<string> {
+  const accountId = safeStr(import.meta.env.VITE_CF_ACCOUNT_ID).trim();
+  const apiToken = safeStr(import.meta.env.VITE_CF_API_TOKEN).trim();
+
+  if (!accountId || !apiToken) {
+    throw new Error(
+      'Не заданы VITE_CF_ACCOUNT_ID или VITE_CF_API_TOKEN в .env.local.'
+    );
+  }
+
+  const model =
+    safeStr(import.meta.env.VITE_CF_AI_MODEL).trim() || DEFAULT_CF_MODEL;
+
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...history.slice(-8).map((msg) => ({
+      role: msg.role === 'assistant' ? 'assistant' : 'user',
+      content: safeStr(msg.text),
+    })),
+    { role: 'user', content: safeStr(userMessage) },
+  ];
+
+  const url = `/cf-ai/client/v4/accounts/${encodeURIComponent(
+    accountId
+  )}/ai/v1/chat/completions`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.4,
+      max_tokens: 1800,
+      response_format: { type: 'json_object' },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(
+      `Ошибка Cloudflare Workers AI (${response.status}): ${errText.slice(0, 200)}`
+    );
+  }
+
+  const data = (await response.json()) as {
+    result?: {
+      response?: string;
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+
+  return safeStr(
+    data.choices?.[0]?.message?.content ??
+      data.result?.choices?.[0]?.message?.content ??
+      data.result?.response
+  ).trim();
+}
+
+async function callCohereProvider(
+  userMessage: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  systemInstruction: string
+): Promise<string> {
+  const apiKey = safeStr(import.meta.env.VITE_COHERE_API_KEY).trim();
+  if (!apiKey) {
+    throw new Error('Не задан VITE_COHERE_API_KEY в .env.local.');
+  }
+
+  const model =
+    safeStr(import.meta.env.VITE_COHERE_MODEL).trim() || DEFAULT_COHERE_MODEL;
+
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...history.slice(-8).map((msg) => ({
+      role: msg.role === 'assistant' ? 'assistant' : 'user',
+      content: safeStr(msg.text),
+    })),
+    { role: 'user', content: safeStr(userMessage) },
+  ];
+
+  const response = await fetch(COHERE_CHAT_COMPLETIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.4,
+      max_tokens: 1800,
+      response_format: { type: 'json_object' },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(
+      `Ошибка Cohere API (${response.status}): ${errText.slice(0, 200)}`
+    );
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+
+  return safeStr(data.choices?.[0]?.message?.content).trim();
+}
+
+async function callGeminiProvider(
+  userMessage: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  systemInstruction: string
+): Promise<string> {
+  const apiKey = safeStr(import.meta.env.VITE_GEMINI_API_KEY).trim();
+  if (!apiKey) {
+    throw new Error('Не задан VITE_GEMINI_API_KEY в .env.local.');
+  }
+
+  const model =
+    safeStr(import.meta.env.VITE_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
 
   const contents = [
     ...history.slice(-8).map((msg) => ({
@@ -601,19 +906,21 @@ export async function sendAiMessage(
     },
   ];
 
-  const model = 'gemini-3.5-flash-lite';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
+  const url = `${GEMINI_API_BASE_URL}/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
+      },
       contents,
       generationConfig: {
         temperature: 0.4,
+        maxOutputTokens: 1800,
         responseMimeType: 'application/json',
       },
     }),
@@ -632,11 +939,26 @@ export async function sendAiMessage(
     }>;
   };
 
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  return parts
+    .map((p) => safeStr(p.text))
+    .join('\n')
+    .trim();
+}
+
+export async function sendAiMessage(
+  userMessage: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  provider: AiProviderId = loadSelectedAiProvider()
+): Promise<{ reply: string; appliedLogs: string[] }> {
+  const systemInstruction = buildSystemInstruction();
+
   const rawText =
-    data.candidates?.[0]?.content?.parts
-      ?.map((p) => safeStr(p?.text))
-      .join('')
-      .trim() || '';
+    provider === 'cloudflare'
+      ? await callCloudflareProvider(userMessage, history, systemInstruction)
+      : provider === 'cohere'
+        ? await callCohereProvider(userMessage, history, systemInstruction)
+        : await callGeminiProvider(userMessage, history, systemInstruction);
 
   if (!rawText) {
     throw new Error('Модель вернула пустой ответ.');
