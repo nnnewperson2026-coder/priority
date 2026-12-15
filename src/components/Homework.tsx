@@ -388,8 +388,8 @@ export default function Homework({ onNavigate }: HomeworkProps) {
   }, [subjectName, subjectsMeta]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
-      <header className="flex flex-col gap-3.5 pl-14 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:pl-16 md:pl-0">
+    <div className="mx-auto max-w-6xl space-y-3.5 px-1 sm:space-y-4 sm:px-2 md:px-1">
+      <header className="flex flex-col gap-2.5 pl-10 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pl-12 md:pl-0">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-white sm:text-2xl">
             Дневник заданий
@@ -423,7 +423,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
       {isFormOpen && (
         <form
           onSubmit={handleAdd}
-          className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:grid-cols-2 lg:grid-cols-12"
+          className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-12"
         >
           <div className="lg:col-span-3">
             <label className="mb-1 block text-xs text-slate-400">Предмет</label>
@@ -492,7 +492,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
       )}
 
       {topEntry && (
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:flex-row sm:items-center sm:p-4">
           <div className="flex min-w-0 items-start gap-3">
             <Flame className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
             <div className="min-w-0">
@@ -535,13 +535,13 @@ export default function Homework({ onNavigate }: HomeworkProps) {
           разложатся по дням уроков.
         </div>
       ) : (
-        <div className="space-y-4 sm:space-y-5">
+        <div className="space-y-3.5 sm:space-y-4">
           {diaryGroups.map(({ dueDate, meta, entries }) => (
             <section
               key={dueDate}
-              className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 sm:p-5"
+              className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 sm:p-4"
             >
-              <div className="mb-3.5 flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-800/80 pb-2.5">
                 <div className="flex items-center gap-2">
                   {meta.urgent ? (
                     <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -561,16 +561,16 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {entries.map(({ item, score, laggingGap }) => {
                   const badge = PRIORITY_BADGE[item.priority];
 
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 transition hover:border-slate-700"
+                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 transition hover:border-slate-700"
                     >
-                      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
                         <button
                           type="button"
                           onClick={() => completeAndRemove(item.id)}
@@ -610,7 +610,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                           </div>
                         </button>
 
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-800/70 pt-2.5 lg:shrink-0 lg:border-t-0 lg:pt-0">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-800/70 pt-2 lg:shrink-0 lg:border-t-0 lg:pt-0">
                           {onNavigate && (
                             <button
                               type="button"

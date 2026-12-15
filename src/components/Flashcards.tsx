@@ -120,8 +120,8 @@ export default function Flashcards() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
-      <header className="flex flex-col gap-3 pl-14 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:pl-16 md:pl-0">
+    <div className="mx-auto max-w-6xl space-y-3.5 px-1 sm:space-y-4 sm:px-2 md:px-1">
+      <header className="flex flex-col gap-2.5 pl-10 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pl-12 md:pl-0">
         <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Карточки
@@ -135,7 +135,7 @@ export default function Flashcards() {
         <button
           type="button"
           onClick={() => setShowCreateForm((prev) => !prev)}
-          className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700/90 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 sm:w-auto"
+          className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700/90 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 sm:w-auto"
         >
           <Plus className="h-4 w-4 text-emerald-400" />
           <span>Новая карточка</span>
@@ -145,7 +145,7 @@ export default function Flashcards() {
       {showCreateForm && (
         <form
           onSubmit={handleCreateCard}
-          className="grid gap-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-3"
         >
           <input
             type="text"
@@ -180,8 +180,7 @@ export default function Flashcards() {
         </form>
       )}
 
-      {/* Фильтры по предметам и режиму повторения */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {subjects.map((subj) => {
             const active = selectedSubject === subj;
@@ -224,9 +223,8 @@ export default function Flashcards() {
         </button>
       </div>
 
-      {/* Интерактивная карточка для тренировки */}
       {currentCard ? (
-        <div className="space-y-4 rounded-2xl border border-slate-800/90 bg-slate-900/70 p-4 sm:p-6">
+        <div className="space-y-3.5 rounded-2xl border border-slate-800/90 bg-slate-900/70 p-3.5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-emerald-300">
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
@@ -240,12 +238,12 @@ export default function Flashcards() {
           <button
             type="button"
             onClick={() => setFlipped((prev) => !prev)}
-            className="flex min-h-[165px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-950/85 p-4 text-center transition hover:border-emerald-500/40 sm:min-h-[190px] sm:p-6"
+            className="flex min-h-[175px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-950/85 p-4 text-center transition hover:border-emerald-500/40 sm:min-h-[200px] sm:p-6"
           >
             <span className="mb-2 text-[11px] uppercase tracking-wider text-slate-500">
               {flipped ? 'Ответ' : 'Вопрос / термин'}
             </span>
-            <p className="max-w-2xl whitespace-pre-wrap break-words text-sm font-medium text-white sm:text-base">
+            <p className="max-w-3xl whitespace-pre-wrap break-words text-sm font-medium text-white sm:text-base">
               {flipped ? currentCard.back : currentCard.front}
             </p>
             <span className="mt-4 inline-flex items-center gap-1.5 text-xs text-slate-400">

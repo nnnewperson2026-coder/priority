@@ -35,13 +35,30 @@ export interface AiHistoryTurn {
   quiz?: AiQuizPayload | null;
 }
 
+interface ScheduleDayPatchAction {
+  type: 'set_schedule_day';
+  day: string;
+  lessons: string[];
+  clearExisting?: boolean;
+}
+
+interface ScheduleWeekPatchAction {
+  type: 'set_schedule_week';
+  schedule: Record<string, string[]>;
+  replaceWeek?: boolean;
+}
+
+type ExtendedAiAction =
+  | AiAction
+  | ScheduleDayPatchAction
+  | ScheduleWeekPatchAction;
+
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
 const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
 export const SELECTED_AI_PROVIDER_STORAGE_KEY = 'priority_ai_provider_v1';
-const ACTIVE_USER_STORAGE_KEY = 'priority_active_user_v1';
 const CHAT_SESSIONS_STORAGE_PREFIX = 'priority_ai_sessions_v1_';
 const AI_CHATS_TABLE = 'ai_chat_sessions';
 const DATA_SYNC_EVENT = 'priority:data-updated';
@@ -198,20 +215,6 @@ function notifyDataUpdated(): void {
   }
 }
 
-function readStudentDisplayName(): string | null {
-  try {
-    const raw = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { name?: unknown; username?: unknown };
-    const name = safeStr(parsed?.name).trim();
-    if (name) return name;
-    const nick = safeStr(parsed?.username).trim();
-    return nick || null;
-  } catch {
-    return null;
-  }
-}
-
 export function getAvailableAiProviders(): AiProviderOption[] {
   const cfAccountId = safeStr(import.meta.env.VITE_CF_ACCOUNT_ID).trim();
   const cfApiToken = safeStr(import.meta.env.VITE_CF_API_TOKEN).trim();
@@ -278,7 +281,7 @@ export function createDefaultWelcomeMessage(): AiChatMessageItem {
   return {
     id: 'welcome',
     role: 'assistant',
-    text: 'Закинь одно или несколько фото страниц параграфа для краткого пересказа, напиши оценки или ДЗ либо задай вопрос по теме.',
+    text: 'Закинь фото расписания или страниц параграфа, напиши оценки, ДЗ или попроси сделать тест.',
     createdAt: Date.now(),
   };
 }
@@ -763,7 +766,18 @@ export function resolveNextLessonDateForSubject(subjectName: string): string {
   return todayStr;
 }
 
-export function applyAiActions(actions: readonly AiAction[]): string[] {
+function normalizeLessonSlotArray(
+  rawLessons: unknown,
+  subjectsList: Array<{ id: string; name: string }>
+): string[] {
+  const arr = Array.isArray(rawLessons) ? rawLessons : [];
+  return Array.from({ length: LESSONS_PER_DAY }, (_, idx) => {
+    const title = safeStr(arr[idx]).trim();
+    return title ? matchSubject(title, subjectsList).name : '';
+  });
+}
+
+export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
   const appliedLogs: string[] = [];
   if (!Array.isArray(actions) || actions.length === 0) return appliedLogs;
 
@@ -844,6 +858,7 @@ export function applyAiActions(actions: readonly AiAction[]): string[] {
   let gradesChanged = false;
   let homeworkChanged = false;
   let scheduleChanged = false;
+  let saturdayChangedToTrue = false;
 
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
@@ -934,16 +949,98 @@ export function applyAiActions(actions: readonly AiAction[]): string[] {
         scheduleChanged = true;
 
         if (dayName === 'Суббота' && matched) {
-          try {
-            window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, 'true');
-          } catch {
-            // ignore
-          }
+          saturdayChangedToTrue = true;
         }
         appliedLogs.push(
           matched
             ? `Расписание: ${dayName}, ${slotIdx + 1}-й урок → «${matched}».`
             : `Расписание: ${dayName}, ${slotIdx + 1}-й урок очищен.`
+        );
+      }
+    }
+
+    if (action.type === 'set_schedule_day') {
+      const dayName = normalizeDayName(action.day);
+      if (dayName) {
+        const incomingSlots = normalizeLessonSlotArray(
+          action.lessons,
+          subjectsObj.subjects
+        );
+        const shouldClear = action.clearExisting !== false;
+        const baseArr = shouldClear
+          ? Array.from({ length: LESSONS_PER_DAY }, () => '')
+          : [...(scheduleObj[dayName] ?? Array.from({ length: LESSONS_PER_DAY }, () => ''))];
+
+        for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
+          if (shouldClear || incomingSlots[i]) {
+            baseArr[i] = incomingSlots[i];
+          }
+        }
+
+        scheduleObj[dayName] = baseArr;
+        scheduleChanged = true;
+
+        const filledCount = baseArr.filter(Boolean).length;
+        if (dayName === 'Суббота' && filledCount > 0) {
+          saturdayChangedToTrue = true;
+        }
+
+        appliedLogs.push(
+          filledCount > 0
+            ? `Расписание на ${dayName} заполнено (${filledCount} ${filledCount === 1 ? 'урок' : filledCount < 5 ? 'урока' : 'уроков'}).`
+            : `Расписание на ${dayName} очищено.`
+        );
+      }
+    }
+
+    if (action.type === 'set_schedule_week') {
+      const rawMap =
+        action.schedule && typeof action.schedule === 'object'
+          ? action.schedule
+          : {};
+      const shouldReplace = action.replaceWeek !== false;
+
+      if (shouldReplace) {
+        for (const d of ALL_DAYS) {
+          scheduleObj[d] = Array.from({ length: LESSONS_PER_DAY }, () => '');
+        }
+      }
+
+      let updatedDaysCount = 0;
+      let totalFilledLessons = 0;
+
+      for (const [rawDayKey, rawDayLessons] of Object.entries(rawMap)) {
+        const dayName = normalizeDayName(rawDayKey);
+        if (!dayName) continue;
+
+        const normalizedSlots = normalizeLessonSlotArray(
+          rawDayLessons,
+          subjectsObj.subjects
+        );
+        const currentSlots = shouldReplace
+          ? Array.from({ length: LESSONS_PER_DAY }, () => '')
+          : [...(scheduleObj[dayName] ?? Array.from({ length: LESSONS_PER_DAY }, () => ''))];
+
+        for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
+          if (shouldReplace || normalizedSlots[i]) {
+            currentSlots[i] = normalizedSlots[i];
+          }
+        }
+
+        scheduleObj[dayName] = currentSlots;
+        scheduleChanged = true;
+        updatedDaysCount += 1;
+
+        const dayLessonsCount = currentSlots.filter(Boolean).length;
+        totalFilledLessons += dayLessonsCount;
+        if (dayName === 'Суббота' && dayLessonsCount > 0) {
+          saturdayChangedToTrue = true;
+        }
+      }
+
+      if (updatedDaysCount > 0) {
+        appliedLogs.push(
+          `Расписание обновлено: дней — ${updatedDaysCount}, заполнено уроков — ${totalFilledLessons}.`
         );
       }
     }
@@ -966,6 +1063,9 @@ export function applyAiActions(actions: readonly AiAction[]): string[] {
       );
     }
     if (scheduleChanged) {
+      if (saturdayChangedToTrue) {
+        window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, 'true');
+      }
       window.localStorage.setItem(
         SCHEDULE_STORAGE_KEY,
         JSON.stringify(scheduleObj)
@@ -1022,7 +1122,7 @@ function rescueReplyFromMalformedJson(raw: string): string | null {
   return out.trim() || null;
 }
 
-function rescueActionsFromMalformedJson(raw: string): AiAction[] {
+function rescueActionsFromMalformedJson(raw: string): ExtendedAiAction[] {
   const actionsIdx = raw.indexOf('"actions"');
   if (actionsIdx === -1) return [];
   const arrStart = raw.indexOf('[', actionsIdx);
@@ -1055,7 +1155,7 @@ function rescueActionsFromMalformedJson(raw: string): AiAction[] {
         const slice = raw.slice(arrStart, i + 1);
         try {
           const parsed = JSON.parse(slice);
-          return Array.isArray(parsed) ? (parsed as AiAction[]) : [];
+          return Array.isArray(parsed) ? (parsed as ExtendedAiAction[]) : [];
         } catch {
           return [];
         }
@@ -1068,7 +1168,7 @@ function rescueActionsFromMalformedJson(raw: string): AiAction[] {
 
 function extractJsonBlock(text: string): {
   reply: string;
-  actions: AiAction[];
+  actions: ExtendedAiAction[];
   quiz: AiQuizPayload | null;
 } {
   const trimmed = safeStr(text).trim();
@@ -1087,12 +1187,16 @@ function extractJsonBlock(text: string): {
     if (parsed && typeof parsed === 'object') {
       const parsedReply = unescapeEscapedNewlines(safeStr(parsed.reply)).trim();
       const actions = Array.isArray(parsed.actions)
-        ? (parsed.actions as AiAction[])
+        ? (parsed.actions as ExtendedAiAction[])
         : [];
       const quiz = sanitizeQuiz(parsed.quiz);
-      if (parsedReply || quiz) {
+      if (parsedReply || quiz || actions.length > 0) {
         return {
-          reply: parsedReply || 'Тест готов — выбирай варианты и жми «Проверить».',
+          reply:
+            parsedReply ||
+            (quiz
+              ? 'Накидал тест — проверь себя и жми «Проверить».'
+              : 'Готово, данные обновлены.'),
           actions,
           quiz,
         };
@@ -1104,8 +1208,12 @@ function extractJsonBlock(text: string): {
 
   const rescuedReply = rescueReplyFromMalformedJson(candidate);
   const rescuedActions = rescueActionsFromMalformedJson(candidate);
-  if (rescuedReply) {
-    return { reply: rescuedReply, actions: rescuedActions, quiz: null };
+  if (rescuedReply || rescuedActions.length > 0) {
+    return {
+      reply: rescuedReply || 'Готово, данные обновлены.',
+      actions: rescuedActions,
+      quiz: null,
+    };
   }
 
   return {
@@ -1183,23 +1291,22 @@ function prepareChatHistoryForModel(history: readonly AiHistoryTurn[]): {
 
 function buildSystemInstruction(memorySummary = ''): string {
   const contextText = buildStudentContextText();
-  const studentName = readStudentDisplayName();
-  const nameRule = studentName
-    ? `Имя ученика: "${studentName}". Можешь обращаться к нему по имени "${studentName}" естественно и по-дружески (не в каждой строке подряд, но регулярно, особенно в приветствиях, разборах и обратной связи по тестам), но не часто, а также желательно подумай как человека можно называть разными способами, например елси его зовут Никитос, ты можешь его назвать например Никита, к примеру.`
-    : 'Обращайся к ученику на «ты» по-дружески и по делу.';
+  const nameRule = 'Обращайся к ученику на «ты» по-дружески и по делу.';
 
   return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
     nameRule,
     'Ты помнишь контекст этой беседы и все тесты, которые уже создавались в этом чате (вопросы, варианты, верные ответы и пояснения). Если ученик спрашивает, почему в тесте неправильно, просит разобрать конкретный вопрос или повторить тест — опирайся прямо на этот тест из истории.',
     'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
-    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
-    'Если ученик прикрепил одно или несколько фото параграфа, конспекта или задания: аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото).',
+    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять расписание уроков по фото или тексту (полностью на день или неделю), делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'Если ученик прикрепил фото расписания (или нескольких дней/страниц): аккуратно распознай дни недели, номера уроков (1..8) и названия предметов, сопоставь их со списком предметов ученика (если предмет похож — используй точное название из списка предметов ученика) и заполни расписание через "set_schedule_week" или "set_schedule_day". Пустые слоты обозначай пустой строкой "". Если в расписании есть уроки в субботу — укажи "Суббота".',
+    'Если ученик прикрепил фото параграфа, конспекта или задания (не расписания): аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото).',
     'ФОРМАТИРОВАНИЕ В "reply" (активно используй при объяснениях, разборах тестов и конспектах):',
     '- Крупные заголовки разделов делай через "## Заголовок" или "### Подзаголовок".',
     '- Важные слова и термины выделяй **жирным**, акценты — *курсивом*.',
     '- Перечисления и пошаговые разборы делай списками ("1. ...", "2. ..." или "- ...").',
     '- Правила, определения и важные выводы оформляй цитатами через "> ...".',
+    'Когда создаёшь интерактивный тест (quiz), НЕ пиши шаблонные фразы вроде «Тест готов, выбирай варианты ниже и жми проверить ответы». Вместо этого каждый раз пиши 1 короткую, живую и разную реплику под контекст темы (например, подкинь лёгкую подколку, настрой на проверку или отметь, на чём стоит поймать себя в вопросах).',
     '- Код или шаблоны оформляй в блоках ```...```.',
     'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
     '{"reply":"ответ пользователю на русском","actions":[...]}',
@@ -1209,8 +1316,10 @@ function buildSystemInstruction(memorySummary = ''): string {
     '- {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low","reason":"..."} (поле "dueDate":"YYYY-MM-DD" добавляй ТОЛЬКО если ученик явно назвал дату сдачи)',
     '- {"type":"set_target_grade","subjectName":"опционально","targetGrade":8}',
     '- {"type":"set_schedule_lesson","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessonNumber":1,"subjectName":"..."}',
+    '- {"type":"set_schedule_day","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessons":["Урок 1","Урок 2","","",""],"clearExisting":true}',
+    '- {"type":"set_schedule_week","replaceWeek":true,"schedule":{"Понедельник":["..."],"Вторник":["..."],"Среда":["..."],"Четверг":["..."],"Пятница":["..."],"Суббота":["..."]}}',
     '',
-    'ВАЖНО: Если ученик просит тест, мини-тест или проверку знаний — ОБЯЗАТЕЛЬНО верни структурированный объект "quiz" в JSON, а в "reply" напиши только 1 короткую фразу (например: "Тест готов — выбирай варианты ниже и жми Проверить ответы"), НЕ переписывай вопросы и варианты текстом в "reply":',
+    'ВАЖНО: Если ученик просит тест, мини-тест или проверку знаний — ОБЯЗАТЕЛЬНО верни структурированный объект "quiz" в JSON, а в "reply" напиши только 1 короткую живую фразу (без шаблонов «Тест готов, выбирай варианты ниже и жми проверить ответы»), НЕ переписывай вопросы и варианты текстом в "reply":',
     '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3","Вариант 4"],"correctIndex":0,"explanation":"Короткое пояснение"}]}',
     'В "quiz": "correctIndex" — индекс правильного ответа (0, 1, 2...), "options" — массив из 2–4 строк.',
     memorySummary ? `${memorySummary}\n` : '',
@@ -1263,7 +1372,7 @@ async function callCloudflareProvider(
       model,
       messages,
       temperature: 0.4,
-      max_tokens: 1800,
+      max_tokens: 2200,
       response_format: { type: 'json_object' },
     }),
   });
@@ -1324,7 +1433,7 @@ async function callCohereProvider(
       model,
       messages,
       temperature: 0.4,
-      max_tokens: 1800,
+      max_tokens: 2200,
       response_format: { type: 'json_object' },
     }),
   });
@@ -1410,7 +1519,7 @@ async function callGeminiProvider(
       contents,
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 2400,
         responseMimeType: 'application/json',
       },
     }),
