@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -10,7 +9,6 @@ import {
   ChevronRight,
   Circle,
   Flame,
-  Plus,
   Settings,
   Sparkles,
   Trash2,
@@ -429,15 +427,15 @@ const PRIORITY_BADGE: Record<
 > = {
   high: {
     label: 'Важно',
-    className: 'border-rose-400/50 bg-rose-500/20 text-rose-200',
+    className: 'border-rose-400/35 bg-rose-500/10 text-rose-300',
   },
   medium: {
     label: 'Обычно',
-    className: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+    className: 'border-amber-400/30 bg-amber-500/10 text-amber-200',
   },
   low: {
     label: 'Не срочно',
-    className: 'border-slate-700 bg-slate-900 text-slate-300',
+    className: 'border-slate-700/70 bg-slate-900/70 text-slate-400',
   },
 };
 
@@ -463,13 +461,6 @@ export default function Homework({ onNavigate }: HomeworkProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [rowDrafts, setRowDrafts] = useState<Record<string, string>>({});
-
-  const [customSubject, setCustomSubject] = useState('');
-  const [customTask, setCustomTask] = useState('');
-  const [customDay, setCustomDay] = useState<DiaryDayName>('Понедельник');
-  const [customPriority, setCustomPriority] =
-    useState<HomeworkPriority>('medium');
-  const [customFormOpen, setCustomFormOpen] = useState(false);
 
   const reloadFromStorage = useCallback(() => {
     setItems(readAllHomework());
@@ -683,32 +674,6 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     setRowDrafts((prev) => ({ ...prev, [rowKey]: '' }));
   };
 
-  const handleAddCustomHomework = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTask = customTask.trim();
-    if (!cleanTask) return;
-
-    const cleanSubject =
-      customSubject.trim() || subjectsMeta[0]?.name || 'Предмет';
-    const dueDate =
-      weekDates[customDay] || resolveNextLessonDateForSubject(cleanSubject);
-    const stamp = nextHomeworkTimestamp();
-
-    const newItem: HomeworkItem = {
-      id: createHomeworkId(stamp),
-      subjectName: cleanSubject,
-      task: cleanTask,
-      dueDate,
-      priority: customPriority,
-      completed: false,
-      createdAt: stamp,
-    };
-
-    persistSingleItem([newItem, ...items], newItem);
-    setCustomTask('');
-    setCustomFormOpen(false);
-  };
-
   const toggleCompleted = (id: string) => {
     let updatedItem: HomeworkItem | null = null;
     const next = items.map((item) => {
@@ -773,10 +738,10 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     return (
       <div
         key={hw.id}
-        className={`group flex flex-col gap-2 rounded-xl border p-2.5 transition sm:flex-row sm:items-start sm:justify-between ${
+        className={`group flex flex-col gap-2 rounded-xl border px-3 py-2 transition sm:flex-row sm:items-center sm:justify-between ${
           hw.completed
-            ? 'border-slate-800/60 bg-[#050811]/60 opacity-60'
-            : 'border-slate-700/80 bg-[#050811] shadow-sm shadow-black/20'
+            ? 'border-slate-800/50 bg-slate-950/35 opacity-60'
+            : 'border-slate-800/90 bg-slate-950/75'
         }`}
       >
         <button
@@ -796,21 +761,21 @@ export default function Homework({ onNavigate }: HomeworkProps) {
             <p
               className={`break-words text-sm leading-relaxed ${
                 hw.completed
-                  ? 'font-normal text-slate-500 line-through'
-                  : 'font-semibold text-white'
+                  ? 'text-slate-500 line-through'
+                  : 'font-medium text-slate-100'
               }`}
             >
               {hw.task}
             </p>
             {!hw.completed && showMetaBadges && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
                 >
                   {badge.label}
                 </span>
                 {meta && meta.laggingGap > 0 && (
-                  <span className="rounded-md border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+                  <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200">
                     цель -{meta.laggingGap}
                   </span>
                 )}
@@ -824,7 +789,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
           </div>
         </button>
 
-        <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-slate-800/70 pt-1.5 sm:border-t-0 sm:pt-0">
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
           {!hw.completed && showMetaBadges && (
             <select
               aria-label="Приоритет задания"
@@ -832,7 +797,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
               onChange={(e) =>
                 changePriority(hw.id, e.target.value as HomeworkPriority)
               }
-              className="h-7 cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-medium text-slate-100 outline-none focus:border-emerald-400"
+              className="h-7 cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2 text-xs text-slate-200 outline-none focus:border-emerald-400"
             >
               <option value="high">Важно</option>
               <option value="medium">Обычно</option>
@@ -844,7 +809,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
               type="button"
               title="Разобрать в ИИ"
               onClick={() => startAiBreakdownForHomework(hw, onNavigate)}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-emerald-300 transition hover:border-emerald-400/60 hover:bg-emerald-500/20"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-emerald-300 transition hover:border-emerald-400/50 hover:bg-emerald-500/15"
             >
               <BookOpen className="h-3.5 w-3.5" />
             </button>
@@ -853,7 +818,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
             type="button"
             aria-label="Удалить задание"
             onClick={() => removeItemPermanently(hw.id)}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 transition hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-200"
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-slate-800/80 bg-slate-900 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -891,17 +856,17 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     return (
       <section
         key={day}
-        className={`overflow-hidden rounded-2xl border bg-slate-900/95 shadow-md shadow-black/25 ${
+        className={`overflow-hidden rounded-2xl border bg-slate-900/80 ${
           isToday
-            ? 'border-emerald-400/70 ring-1 ring-emerald-400/35'
-            : 'border-slate-800'
+            ? 'border-emerald-400/50 ring-1 ring-emerald-400/20'
+            : 'border-slate-800/90'
         }`}
       >
         <div
-          className={`flex items-center justify-between border-b px-3.5 py-2.5 ${
+          className={`flex items-center justify-between border-b px-4 py-2.5 ${
             isToday
-              ? 'border-emerald-500/35 bg-emerald-950/35'
-              : 'border-slate-800 bg-[#050811]'
+              ? 'border-emerald-500/25 bg-emerald-950/25'
+              : 'border-slate-800/80 bg-slate-950/50'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -911,36 +876,29 @@ export default function Homework({ onNavigate }: HomeworkProps) {
               }`}
             />
             <h2
-              className={`text-sm font-bold tracking-wide ${
+              className={`text-sm font-semibold ${
                 isToday ? 'text-emerald-200' : 'text-white'
               }`}
             >
               {day}
             </h2>
             {isToday && (
-              <span className="rounded-md border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-200">
+              <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                 Сегодня
               </span>
             )}
           </div>
-          <span className="font-mono text-xs font-semibold text-slate-300">
+          <span className="font-mono text-xs text-slate-400">
             {shortDate}
           </span>
         </div>
 
-        <div className="hidden grid-cols-[8.5rem_minmax(0,1fr)] border-b border-slate-800 bg-[#050811]/70 text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:grid">
-          <div className="border-r border-slate-800 px-3 py-1.5">
-            Предмет
-          </div>
-          <div className="px-3 py-1.5">Задание</div>
-        </div>
-
         {lessons.length === 0 && extraDayItems.length === 0 ? (
-          <div className="px-3.5 py-4 text-xs text-slate-500">
-            Уроков в расписании на этот день пока нет.
+          <div className="px-4 py-4 text-xs text-slate-500">
+            Уроков в расписании на этот день нет.
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/90">
+          <div className="divide-y divide-slate-800/70">
             {lessons.map((lesson) => {
               const rowKey = `${day}__${lesson.slotIndex}`;
               const rowHomeworks = matchedByRowKey.get(rowKey) ?? [];
@@ -949,18 +907,18 @@ export default function Homework({ onNavigate }: HomeworkProps) {
               return (
                 <div
                   key={rowKey}
-                  className="flex flex-col sm:grid sm:min-h-[52px] sm:grid-cols-[8.5rem_minmax(0,1fr)]"
+                  className="flex flex-col sm:grid sm:min-h-[54px] sm:grid-cols-[9rem_minmax(0,1fr)]"
                 >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#050811]/85 px-3 py-2 sm:flex-col sm:items-start sm:justify-center sm:gap-0.5 sm:border-r sm:border-b-0">
-                    <span className="font-mono text-[10px] font-medium text-slate-500">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800/70 bg-slate-950/35 px-3.5 py-2.5 sm:flex-col sm:items-start sm:justify-center sm:gap-0.5 sm:border-r sm:border-b-0">
+                    <span className="font-mono text-[11px] text-slate-500">
                       {lesson.slotIndex + 1} урок
                     </span>
-                    <span className="break-words text-xs font-bold text-emerald-300 sm:text-[13px]">
+                    <span className="break-words text-sm font-medium text-emerald-300">
                       {lesson.subjectName}
                     </span>
                   </div>
 
-                  <div className="flex min-w-0 flex-col justify-center gap-2 p-2.5 sm:px-3 sm:py-2">
+                  <div className="flex min-w-0 flex-col justify-center gap-2 p-2.5 sm:px-3.5">
                     {rowHomeworks.map((hw) => renderHomeworkRow(hw))}
 
                     <form
@@ -984,14 +942,14 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                             [rowKey]: e.target.value,
                           }))
                         }
-                        placeholder="Вписать ДЗ в строку..."
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-slate-800 bg-[#050811]/80 px-2.5 text-xs text-white placeholder-slate-500 outline-none transition focus:border-emerald-400 focus:bg-[#050811] sm:h-8 sm:px-2"
+                        placeholder=""
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-slate-800/80 bg-slate-950/50 px-2.5 text-sm text-white outline-none transition focus:border-emerald-400/70 focus:bg-slate-950/80"
                       />
                       {draftVal.trim() && (
                         <button
                           type="submit"
                           aria-label="Сохранить ДЗ"
-                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-400 px-2.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-300"
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>Записать</span>
@@ -1006,14 +964,14 @@ export default function Homework({ onNavigate }: HomeworkProps) {
             {extraDayItems.map((hw) => (
               <div
                 key={hw.id}
-                className="flex flex-col bg-amber-950/15 sm:grid sm:min-h-[52px] sm:grid-cols-[8.5rem_minmax(0,1fr)]"
+                className="flex flex-col bg-amber-950/10 sm:grid sm:min-h-[54px] sm:grid-cols-[9rem_minmax(0,1fr)]"
               >
-                <div className="flex items-center justify-between border-b border-slate-800 bg-[#050811]/85 px-3 py-2 sm:flex-col sm:items-start sm:justify-center sm:border-r sm:border-b-0">
-                  <span className="break-words text-xs font-bold text-amber-300 sm:text-[13px]">
+                <div className="flex items-center justify-between border-b border-slate-800/70 bg-slate-950/35 px-3.5 py-2.5 sm:flex-col sm:items-start sm:justify-center sm:border-r sm:border-b-0">
+                  <span className="break-words text-sm font-medium text-amber-300">
                     {hw.subjectName}
                   </span>
                 </div>
-                <div className="min-w-0 p-2.5 sm:px-3 sm:py-2">
+                <div className="min-w-0 p-2.5 sm:px-3.5">
                   {renderHomeworkRow(hw)}
                 </div>
               </div>
@@ -1025,32 +983,32 @@ export default function Homework({ onNavigate }: HomeworkProps) {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-3.5 pb-8 sm:space-y-4">
-      <header className="flex flex-col gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/95 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+    <div className="mx-auto max-w-6xl space-y-4 pb-8">
+      <header className="flex flex-col gap-3 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold text-white sm:text-2xl">
+          <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Дневник заданий
           </h1>
-          <p className="text-xs text-slate-400 sm:text-sm">
+          <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
             {formatMonthHeaderRu(weekDates)} · Не выполнено:{' '}
             <strong className="text-emerald-300">{activeCount}</strong>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <div className="inline-flex h-9 items-center rounded-xl border border-slate-700 bg-[#050811] p-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex h-9 items-center rounded-xl border border-slate-800 bg-slate-950/70 p-0.5">
             <button
               type="button"
               aria-label="Предыдущая неделя"
               onClick={() => setWeekOffset((w) => w - 1)}
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-200 transition hover:bg-slate-800 hover:text-white"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => setWeekOffset(0)}
-              className="cursor-pointer px-2.5 text-xs font-semibold text-white hover:text-emerald-300"
+              className="cursor-pointer px-2.5 text-xs font-medium text-slate-100 hover:text-emerald-300"
             >
               {weekOffset === 0
                 ? 'Эта неделя'
@@ -1062,7 +1020,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
               type="button"
               aria-label="Следующая неделя"
               onClick={() => setWeekOffset((w) => w + 1)}
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-200 transition hover:bg-slate-800 hover:text-white"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -1071,48 +1029,39 @@ export default function Homework({ onNavigate }: HomeworkProps) {
           <button
             type="button"
             onClick={() => setSettingsOpen((prev) => !prev)}
-            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition ${
               settingsOpen
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                : 'border-slate-700 bg-[#050811] text-slate-200 hover:border-slate-500 hover:text-white'
+                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-slate-700 hover:text-white'
             }`}
           >
             <Settings className="h-3.5 w-3.5 text-emerald-400" />
             <span>Настройки</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setCustomFormOpen((prev) => !prev)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Запись</span>
-          </button>
         </div>
       </header>
 
       {settingsOpen && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-slate-700 bg-slate-900 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-2 sm:flex sm:items-center sm:gap-6 sm:space-y-0">
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-100 sm:text-sm">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200 sm:text-sm">
               <input
                 type="checkbox"
                 checked={showSaturday}
                 onChange={(e) => handleToggleSaturdaySetting(e.target.checked)}
-                className="h-4 w-4 accent-emerald-500"
+                className="h-4 w-4 accent-emerald-400"
               />
-              <span>Показывать субботу на правой странице</span>
+              <span>Показывать субботу</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-100 sm:text-sm">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200 sm:text-sm">
               <input
                 type="checkbox"
                 checked={showMetaBadges}
                 onChange={(e) => handleToggleMetaSetting(e.target.checked)}
-                className="h-4 w-4 accent-emerald-500"
+                className="h-4 w-4 accent-emerald-400"
               />
-              <span>Показывать приоритеты и подсказки по целям</span>
+              <span>Показывать приоритеты и подсказки</span>
             </label>
           </div>
 
@@ -1127,99 +1076,21 @@ export default function Homework({ onNavigate }: HomeworkProps) {
         </div>
       )}
 
-      {customFormOpen && (
-        <form
-          onSubmit={handleAddCustomHomework}
-          className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-700 bg-slate-900 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-12"
-        >
-          <div className="lg:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-300">Предмет</label>
-            <input
-              type="text"
-              list="diary-subjects-list"
-              value={customSubject}
-              onChange={(e) => setCustomSubject(e.target.value)}
-              placeholder={subjectsMeta[0]?.name || 'Например, Физика'}
-              className="h-10 w-full rounded-xl border border-slate-700 bg-[#050811] px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
-            />
-            <datalist id="diary-subjects-list">
-              {subjectsMeta.map((s) => (
-                <option key={s.name} value={s.name} />
-              ))}
-            </datalist>
-          </div>
-
-          <div className="lg:col-span-4">
-            <label className="mb-1 block text-xs font-medium text-slate-300">Задание</label>
-            <input
-              type="text"
-              value={customTask}
-              onChange={(e) => setCustomTask(e.target.value)}
-              placeholder="§14, номера 1–5 или задача..."
-              className="h-10 w-full rounded-xl border border-slate-700 bg-[#050811] px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
-            />
-          </div>
-
-          <div className="lg:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-300">День</label>
-            <select
-              value={customDay}
-              onChange={(e) => setCustomDay(e.target.value as DiaryDayName)}
-              className="h-10 w-full rounded-xl border border-slate-700 bg-[#050811] px-2.5 text-sm text-white outline-none focus:border-emerald-400"
-            >
-              {ALL_DIARY_DAYS.filter(
-                (d) => d !== 'Суббота' || showSaturday
-              ).map((d) => (
-                <option key={d} value={d}>
-                  {d} ({formatShortRuDate(weekDates[d])})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="lg:col-span-1">
-            <label className="mb-1 block text-xs font-medium text-slate-300">Важн.</label>
-            <select
-              value={customPriority}
-              onChange={(e) =>
-                setCustomPriority(e.target.value as HomeworkPriority)
-              }
-              className="h-10 w-full rounded-xl border border-slate-700 bg-[#050811] px-2 text-xs text-white outline-none focus:border-emerald-400"
-            >
-              <option value="high">Важно</option>
-              <option value="medium">Обычно</option>
-              <option value="low">Не ср.</option>
-            </select>
-          </div>
-
-          <div className="flex items-end lg:col-span-2">
-            <button
-              type="submit"
-              disabled={!customTask.trim()}
-              className="flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Записать</span>
-            </button>
-          </div>
-        </form>
-      )}
-
       {topFocusEntry && (
-        <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-emerald-400/60 bg-emerald-950/45 px-4 py-3 shadow-lg shadow-emerald-950/30 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-emerald-500/10 via-slate-900/90 to-slate-900/90 px-4 py-3.5 sm:flex-row sm:items-center">
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-start gap-2 sm:items-center">
               <Flame className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400 sm:mt-0" />
-              <p className="break-words text-xs text-white sm:text-sm">
-                <span className="font-bold text-emerald-300">
-                  Сначала сделай: {topFocusEntry.item.subjectName}
+              <p className="break-words text-xs text-slate-100 sm:text-sm">
+                <span className="font-semibold text-emerald-300">
+                  Сначала: {topFocusEntry.item.subjectName}
                 </span>{' '}
-                — <span className="font-semibold text-white">{topFocusEntry.item.task}</span>
+                — <span className="font-medium text-white">{topFocusEntry.item.task}</span>
               </p>
             </div>
             {topFocusEntry.evalRes.reasonHint && (
-              <p className="pl-6 text-[11px] font-medium text-emerald-200/90">
-                Почему сейчас: {topFocusEntry.evalRes.reasonHint}
+              <p className="pl-6 text-xs text-slate-400">
+                {topFocusEntry.evalRes.reasonHint}
               </p>
             )}
           </div>
@@ -1230,7 +1101,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                 onClick={() =>
                   startAiBreakdownForHomework(topFocusEntry.item, onNavigate)
                 }
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/50 bg-[#050811] px-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-slate-900"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/50"
               >
                 <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
                 <span>Разобрать</span>
@@ -1239,7 +1110,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
             <button
               type="button"
               onClick={() => toggleCompleted(topFocusEntry.item.id)}
-              className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-emerald-400 px-3 text-xs font-semibold text-slate-950 transition hover:bg-emerald-300"
             >
               Сделано
             </button>
@@ -1247,23 +1118,23 @@ export default function Homework({ onNavigate }: HomeworkProps) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 rounded-3xl border border-slate-800 bg-[#050811] p-2.5 sm:p-4 lg:grid-cols-2 lg:gap-5">
-        <div className="space-y-3.5">
+      <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-800/80 bg-slate-950/40 p-3 sm:p-4 lg:grid-cols-2 lg:gap-5">
+        <div className="space-y-4">
           {LEFT_PAGE_DAYS.map((day) => renderDayCard(day))}
         </div>
 
-        <div className="space-y-3.5">
+        <div className="space-y-4">
           {rightPageDays.map((day) => renderDayCard(day))}
         </div>
       </div>
 
       {unmatchedItems.length > 0 && (
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4">
-          <div className="mb-2.5 flex items-center justify-between">
+        <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+          <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-400" />
-              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-200 sm:text-sm">
-                Другие сроки / вне выбранных слотов ({unmatchedItems.length})
+              <h3 className="text-sm font-semibold text-slate-200">
+                Другие сроки ({unmatchedItems.length})
               </h3>
             </div>
           </div>
@@ -1274,8 +1145,8 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                 key={hw.id}
                 className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
                   hw.completed
-                    ? 'border-slate-800/70 bg-[#050811]/60 opacity-60'
-                    : 'border-slate-800 bg-[#050811]'
+                    ? 'border-slate-800/50 bg-slate-950/35 opacity-60'
+                    : 'border-slate-800/80 bg-slate-950/60'
                 }`}
               >
                 <button
@@ -1289,7 +1160,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                     <Circle className="h-4 w-4 shrink-0 text-slate-400 hover:text-emerald-400" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <span className="text-xs font-bold text-emerald-300">
+                    <span className="text-xs font-medium text-emerald-300">
                       {hw.subjectName}
                     </span>
                     <span className="mx-1.5 font-mono text-[11px] text-slate-500">
@@ -1299,7 +1170,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                       className={`break-words text-xs sm:text-sm ${
                         hw.completed
                           ? 'text-slate-500 line-through'
-                          : 'font-medium text-white'
+                          : 'text-slate-100'
                       }`}
                     >
                       {hw.task}
@@ -1310,7 +1181,7 @@ export default function Homework({ onNavigate }: HomeworkProps) {
                   type="button"
                   aria-label="Удалить"
                   onClick={() => removeItemPermanently(hw.id)}
-                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-rose-950/60 hover:text-rose-200"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-rose-950/50 hover:text-rose-200"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>

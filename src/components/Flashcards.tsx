@@ -8,7 +8,6 @@ import {
 import {
   BookOpen,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -937,7 +936,7 @@ export default function Flashcards() {
             </>
           )}
 
-          {flipped && !editingId ? (
+          {flipped && !editingId && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <button
                 type="button"
@@ -983,21 +982,6 @@ export default function Flashcards() {
                 </span>
               </button>
             </div>
-          ) : (
-            !editingId && (
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <button
-                  type="button"
-                  onClick={() => handleRateCard('good')}
-                  className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:w-auto"
-                >
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>
-                    Уже знаю ({getRatingHint(currentCard, 'good', nowTs)})
-                  </span>
-                </button>
-              </div>
-            )
           )}
 
           <div className="flex items-center justify-end gap-2 border-t border-slate-800/80 pt-2.5">
