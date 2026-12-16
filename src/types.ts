@@ -2,11 +2,12 @@ import type React from 'react';
 
 export type PageId =
   | 'dashboard'
+  | 'today'
   | 'subjects'
   | 'schedule'
   | 'grades'
   | 'homework'
-  |  'flashcards'
+  | 'flashcards'
   | 'ai';
 
 export interface NavItem {
@@ -125,6 +126,36 @@ export interface HomeworkItem {
   createdAt: number;
 }
 
+export type ScheduleLessonAction = {
+  type: 'set_schedule_lesson';
+  day: string;
+  lessonNumber: number;
+  subjectName: string;
+};
+
+export type ScheduleDayPatchAction = {
+  type: 'set_schedule_day';
+  day: string;
+  lessons: string[];
+  clearExisting?: boolean;
+};
+
+export type ScheduleWeekPatchAction = {
+  type: 'set_schedule_week';
+  schedule: Record<string, string[]>;
+  replaceWeek?: boolean;
+};
+
+export type AddFlashcardsBatchAction = {
+  type: 'add_flashcards';
+  subjectName?: string;
+  cards: Array<{
+    front: string;
+    back: string;
+    subjectName?: string;
+  }>;
+};
+
 export type AiAction =
   | {
       type: 'add_grade';
@@ -147,12 +178,10 @@ export type AiAction =
       subjectName?: string;
       targetGrade: number;
     }
-  | {
-      type: 'set_schedule_lesson';
-      day: string;
-      lessonNumber: number;
-      subjectName: string;
-    };
+  | ScheduleLessonAction
+  | ScheduleDayPatchAction
+  | ScheduleWeekPatchAction
+  | AddFlashcardsBatchAction;
 
     export type AiProviderKind = 'cloudflare' | 'cohere' | 'gemini';
 

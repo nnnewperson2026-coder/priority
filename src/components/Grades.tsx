@@ -625,9 +625,8 @@ export default function Grades() {
 
   const archiveByQuarter = useMemo(() => {
     void archiveRevision;
-    void isArchivePage;
     return loadArchiveGroupedByQuarter(subjects, grades);
-  }, [subjects, grades, archiveRevision, isArchivePage]);
+  }, [subjects, grades, archiveRevision]);
 
   if (isArchivePage) {
     const quartersList: readonly QuarterNum[] = [1, 2, 3, 4];
@@ -907,10 +906,8 @@ export default function Grades() {
             </label>
             <input
               id="grade-value"
-              type="number"
-              min={1}
-              max={10}
-              step={1}
+              type="text"
+              inputMode="numeric"
               value={gradeInput}
               onChange={(e) => handleGradeInputChange(e.target.value)}
               placeholder="1–10"
@@ -973,7 +970,7 @@ export default function Grades() {
                     key={num}
                     type="button"
                     onClick={() => handleQuickGradePick(num)}
-                    className={`h-9 cursor-pointer rounded-lg border text-xs font-semibold transition sm:h-8 sm:w-8 ${
+                    className={`min-h-[38px] cursor-pointer rounded-lg border text-xs font-semibold transition sm:h-9 sm:w-9 ${
                       isSelected
                         ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                         : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-white'
@@ -1116,7 +1113,7 @@ export default function Grades() {
                   onClick={() => handleDeleteGrade(entry.id)}
                   aria-label={`Удалить оценку ${entry.value} по предмету ${entry.subjectName}`}
                   title="Удалить оценку"
-                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-transparent px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/30 hover:bg-rose-950/30 hover:text-rose-300"
+                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-transparent px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/30 hover:bg-rose-950/30 hover:text-rose-300"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span className="sm:hidden">Удалить</span>

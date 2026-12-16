@@ -157,7 +157,7 @@ function renderInlineFormatted(text: string) {
       return (
         <span
           key={idx}
-          className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-300"
+          className="rounded-md border border-emerald-400/35 bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-200"
         >
           {part.slice(2, -2)}
         </span>
@@ -168,7 +168,7 @@ function renderInlineFormatted(text: string) {
       return (
         <span
           key={idx}
-          className="rounded-md border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-300"
+          className="rounded-md border border-rose-400/45 bg-rose-500/20 px-1.5 py-0.5 font-semibold text-rose-200"
         >
           {part.slice(2, -2)}
         </span>
@@ -179,7 +179,7 @@ function renderInlineFormatted(text: string) {
       return (
         <span
           key={idx}
-          className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300"
+          className="rounded-md border border-amber-400/35 bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-200"
         >
           {part.slice(2, -2)}
         </span>
@@ -190,7 +190,7 @@ function renderInlineFormatted(text: string) {
       return (
         <span
           key={idx}
-          className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-300"
+          className="rounded-md border border-sky-400/35 bg-sky-500/20 px-1.5 py-0.5 font-semibold text-sky-200"
         >
           {part.slice(2, -2)}
         </span>
@@ -201,7 +201,7 @@ function renderInlineFormatted(text: string) {
       return (
         <code
           key={idx}
-          className="rounded-md border border-slate-700/80 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-emerald-300"
+          className="rounded-md border border-slate-700 bg-[#050811] px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-300"
         >
           {part.slice(1, -1)}
         </code>
@@ -245,15 +245,15 @@ function CodeBlockWindow({ code, lang }: { code: string; lang: string }) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950/95">
-      <div className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-400">
-        <span className="font-mono uppercase tracking-wider text-emerald-400/90">
+    <div className="my-3 overflow-hidden rounded-xl border border-slate-700 bg-[#050811]">
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-400">
+        <span className="font-mono font-semibold uppercase tracking-wider text-emerald-400">
           {lang || 'код'}
         </span>
         <button
           type="button"
           onClick={() => void handleCopyCode()}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-white"
         >
           {copied ? (
             <>
@@ -385,7 +385,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <blockquote
                 key={`bq-${bIdx}-${i}`}
-                className="rounded-r-xl border-l-2 border-emerald-400/80 bg-slate-950/65 px-3.5 py-2 italic text-slate-200"
+                className="rounded-r-xl border-l-2 border-emerald-400 bg-slate-900 px-3.5 py-2 italic text-slate-100"
               >
                 {quoteLines.map((ql, qIdx) => (
                   <p key={qIdx}>{renderInlineFormatted(ql)}</p>
@@ -404,7 +404,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <ol
                 key={`ol-${bIdx}-${i}`}
-                className="list-decimal space-y-1 pl-5 text-slate-200"
+                className="list-decimal space-y-1 pl-5 text-slate-100"
               >
                 {items.map((item, idx) => (
                   <li key={idx}>{renderInlineFormatted(item)}</li>
@@ -423,7 +423,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <ul
                 key={`ul-${bIdx}-${i}`}
-                className="list-disc space-y-1 pl-5 text-slate-200"
+                className="list-disc space-y-1 pl-5 text-slate-100"
               >
                 {items.map((item, idx) => (
                   <li key={idx}>{renderInlineFormatted(item)}</li>
@@ -434,7 +434,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
           }
 
           elements.push(
-            <p key={`p-${bIdx}-${i}`} className="whitespace-pre-line">
+            <p key={`p-${bIdx}-${i}`} className="whitespace-pre-line text-slate-100">
               {renderInlineFormatted(line)}
             </p>
           );
@@ -617,13 +617,13 @@ function InteractiveQuizBlock({
   };
 
   return (
-    <div className="w-full space-y-3 rounded-2xl border border-emerald-500/25 bg-slate-900/90 p-3 shadow-lg shadow-black/25 sm:space-y-3.5 sm:p-5">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+    <div className="w-full space-y-3 rounded-2xl border border-emerald-500/40 bg-slate-900 p-3 shadow-lg shadow-black/35 sm:space-y-3.5 sm:p-5">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
         <h3 className="min-w-0 break-words text-sm font-bold text-white sm:text-base">
           {quiz.title}
         </h3>
         {submitted && (
-          <span className="shrink-0 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-200">
+          <span className="shrink-0 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-1 font-mono text-xs font-bold text-emerald-200">
             {correctCount} / {totalQuestions}
           </span>
         )}
@@ -635,7 +635,7 @@ function InteractiveQuizBlock({
           return (
             <div
               key={q.id}
-              className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 sm:space-y-2.5 sm:p-3.5"
+              className="space-y-2 rounded-xl border border-slate-800 bg-[#050811] p-2.5 sm:space-y-2.5 sm:p-3.5"
             >
               <p className="break-words text-[13px] font-semibold leading-snug text-white sm:text-sm">
                 {qIdx + 1}. {q.question}
@@ -647,16 +647,16 @@ function InteractiveQuizBlock({
                   const isRight = optIdx === q.correctIndex;
 
                   let styleClass =
-                    'border-slate-800 bg-slate-900/85 text-slate-200 hover:border-slate-700';
+                    'border-slate-800 bg-slate-900 text-slate-100 hover:border-slate-600';
                   if (!submitted && isPicked) {
                     styleClass =
-                      'border-emerald-500/60 bg-emerald-500/15 text-emerald-100';
+                      'border-emerald-400 bg-emerald-500/20 text-white font-medium';
                   } else if (submitted && isRight) {
                     styleClass =
-                      'border-emerald-500/60 bg-emerald-500/20 text-emerald-100';
+                      'border-emerald-400 bg-emerald-500/20 text-emerald-100 font-medium';
                   } else if (submitted && isPicked && !isRight) {
                     styleClass =
-                      'border-rose-500/60 bg-rose-950/50 text-rose-200';
+                      'border-rose-400/70 bg-rose-950/75 text-rose-200';
                   }
 
                   return (
@@ -677,7 +677,7 @@ function InteractiveQuizBlock({
               </div>
 
               {submitted && q.explanation && (
-                <p className="break-words rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs leading-relaxed text-slate-300 sm:text-[13px]">
+                <p className="break-words rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {q.explanation}
                 </p>
               )}
@@ -686,14 +686,14 @@ function InteractiveQuizBlock({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {!submitted ? (
             <button
               type="button"
               disabled={Object.keys(selected).length === 0}
               onClick={handleCheckQuiz}
-              className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40 sm:flex-initial"
+              className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40 sm:flex-initial"
             >
               <Check className="h-4 w-4" />
               <span>Проверить</span>
@@ -705,9 +705,9 @@ function InteractiveQuizBlock({
                   type="button"
                   disabled={disabled}
                   onClick={handleAskFeedback}
-                  className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-40 sm:flex-initial sm:px-3.5"
+                  className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30 disabled:opacity-40 sm:flex-initial sm:px-3.5"
                 >
-                  <Sparkles className="h-4 w-4 text-emerald-400" />
+                  <Sparkles className="h-4 w-4 text-emerald-300" />
                   <span>Разбор ошибок</span>
                 </button>
               )}
@@ -718,7 +718,7 @@ function InteractiveQuizBlock({
                   setSubmitted(false);
                   setSelected({});
                 }}
-                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#050811] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>Ещё раз</span>
@@ -729,7 +729,7 @@ function InteractiveQuizBlock({
           <button
             type="button"
             onClick={handleMakeFlashcards}
-            className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-200"
+            className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#050811] px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-emerald-400/50 hover:text-emerald-200"
           >
             <Layers className="h-4 w-4 text-emerald-400" />
             <span>
@@ -739,7 +739,7 @@ function InteractiveQuizBlock({
         </div>
 
         {submitted && (
-          <span className="font-mono text-xs font-semibold text-emerald-300">
+          <span className="font-mono text-xs font-bold text-emerald-300">
             {correctCount} / {totalQuestions}
           </span>
         )}
@@ -1487,7 +1487,7 @@ export default function AiAssistant() {
   const renderControlButtons = () => (
     <div
       ref={controlsRef}
-      className="flex items-center gap-1.5 rounded-xl border border-slate-800/80 bg-slate-900/75 p-1 md:flex-col md:p-1.5"
+      className="flex items-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-900 p-1 md:flex-col md:p-1.5"
     >
       <button
         type="button"
@@ -1496,8 +1496,8 @@ export default function AiAssistant() {
         title="История чатов"
         className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
           settingsOpen && drawerTab === 'history'
-            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+            : 'border-slate-800 bg-[#050811] text-slate-200 hover:border-emerald-400/50 hover:text-emerald-300'
         }`}
       >
         <History className="h-4 w-4" />
@@ -1507,7 +1507,7 @@ export default function AiAssistant() {
         type="button"
         onClick={handleCreateNewChat}
         title="Новый чат"
-        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-800/80 bg-slate-950/60 text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-[#050811] text-slate-200 transition hover:border-emerald-400/50 hover:text-emerald-300"
       >
         <MessageSquarePlus className="h-4 w-4" />
       </button>
@@ -1519,8 +1519,8 @@ export default function AiAssistant() {
         title="Выбор модели"
         className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
           settingsOpen && drawerTab === 'provider'
-            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+            : 'border-slate-800 bg-[#050811] text-slate-200 hover:border-emerald-400/50 hover:text-emerald-300'
         }`}
       >
         <Settings className="h-4 w-4" />
@@ -1532,8 +1532,8 @@ export default function AiAssistant() {
         title={showStartMenu ? 'Скрыть меню сценариев' : 'С чего начнём'}
         className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
           showStartMenu
-            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+            : 'border-slate-800 bg-[#050811] text-slate-200 hover:border-emerald-400/50 hover:text-emerald-300'
         }`}
       >
         <Sparkles className="h-4 w-4" />
@@ -1549,7 +1549,7 @@ export default function AiAssistant() {
       <div className="flex w-full items-center justify-between gap-2 px-0.5 md:hidden">
         {renderControlButtons()}
         {activeHeaderTitle && !showStartMenu && (
-          <span className="max-w-[180px] truncate text-xs text-slate-400">
+          <span className="max-w-[180px] truncate text-xs font-semibold text-white">
             {activeHeaderTitle}
           </span>
         )}
@@ -1564,17 +1564,17 @@ export default function AiAssistant() {
           <div
             ref={popoverRef}
             style={{ top: `${popoverTopPx}px` }}
-            className="absolute left-1 z-30 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-slate-700/90 bg-slate-900/95 p-3 shadow-2xl shadow-black/60 backdrop-blur-md md:left-14"
+            className="absolute left-1 z-30 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 p-3 shadow-2xl shadow-black/75 md:left-14"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setDrawerTab('history')}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition ${
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition ${
                     drawerTab === 'history'
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   <History className="h-3.5 w-3.5" />
@@ -1583,10 +1583,10 @@ export default function AiAssistant() {
                 <button
                   type="button"
                   onClick={() => setDrawerTab('provider')}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition ${
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition ${
                     drawerTab === 'provider'
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   <Cpu className="h-3.5 w-3.5" />
@@ -1614,14 +1614,14 @@ export default function AiAssistant() {
                       onClick={() => applyProviderChange(p.id, getNowMs())}
                       className={`w-full cursor-pointer rounded-xl border px-3 py-2 text-left transition ${
                         selected
-                          ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-200'
-                          : 'border-slate-800 bg-slate-950/75 text-slate-300 hover:border-slate-700'
+                          ? 'border-emerald-400/60 bg-emerald-500/20 text-white'
+                          : 'border-slate-800 bg-[#050811] text-slate-200 hover:border-slate-600'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs font-medium">
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                         <span>{p.label}</span>
                         {!p.configured && (
-                          <span className="text-[10px] text-amber-400">
+                          <span className="text-[10px] font-medium text-amber-300">
                             нет ключа
                           </span>
                         )}
@@ -1642,14 +1642,14 @@ export default function AiAssistant() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Поиск по чатам..."
-                    className="h-8 w-full rounded-xl border border-slate-800 bg-slate-950/90 pr-7 pl-8 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-emerald-500/60"
+                    className="h-8 w-full rounded-xl border border-slate-800 bg-[#050811] pr-7 pl-8 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-400"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       aria-label="Сбросить поиск"
                       onClick={() => setSearchQuery('')}
-                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-slate-500 hover:text-slate-300"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-slate-500 hover:text-slate-200"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1676,8 +1676,8 @@ export default function AiAssistant() {
                           key={chatItem.id}
                           className={`rounded-xl border px-2.5 py-2 transition ${
                             isCurrent
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
-                              : 'border-slate-800/80 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                              ? 'border-emerald-400/60 bg-emerald-500/20 text-white'
+                              : 'border-slate-800 bg-[#050811] text-slate-200 hover:border-slate-600'
                           }`}
                         >
                           {isRenaming ? (
@@ -1692,7 +1692,7 @@ export default function AiAssistant() {
                                   handleRenameKeyDown(e, chatItem.id)
                                 }
                                 autoFocus
-                                className="h-7 min-w-0 flex-1 rounded-lg border border-emerald-500/50 bg-slate-900 px-2 text-xs text-white outline-none"
+                                className="h-7 min-w-0 flex-1 rounded-lg border border-emerald-400 bg-slate-900 px-2 text-xs text-white outline-none"
                               />
                               <button
                                 type="button"
@@ -1707,7 +1707,7 @@ export default function AiAssistant() {
                             </div>
                           ) : isConfirmingDelete ? (
                             <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate text-rose-200">
+                              <span className="truncate font-medium text-rose-200">
                                 Удалить чат?
                               </span>
                               <div className="flex shrink-0 items-center gap-1">
@@ -1715,14 +1715,14 @@ export default function AiAssistant() {
                                   type="button"
                                   disabled={isLoading}
                                   onClick={() => handleDeleteChat(chatItem.id)}
-                                  className="cursor-pointer rounded-lg bg-rose-600/80 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-600 disabled:opacity-40"
+                                  className="cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
                                 >
                                   Да
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteChatId(null)}
-                                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+                                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:text-white"
                                 >
                                   Нет
                                 </button>
@@ -1741,7 +1741,7 @@ export default function AiAssistant() {
                                 }}
                                 className="min-w-0 flex-1 cursor-pointer text-left"
                               >
-                                <p className="truncate text-xs font-medium">
+                                <p className="truncate text-xs font-semibold">
                                   {chatItem.title}
                                 </p>
                                 <p className="truncate text-[10px] text-slate-500">
@@ -1753,7 +1753,7 @@ export default function AiAssistant() {
                                 type="button"
                                 aria-label="Переименовать чат"
                                 onClick={() => startRenameChat(chatItem)}
-                                className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+                                className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
@@ -1765,7 +1765,7 @@ export default function AiAssistant() {
                                 onClick={() =>
                                   setConfirmDeleteChatId(chatItem.id)
                                 }
-                                className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-500 hover:bg-rose-950/40 hover:text-rose-300 disabled:opacity-40"
+                                className="shrink-0 cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-rose-950/60 hover:text-rose-200 disabled:opacity-40"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1783,12 +1783,12 @@ export default function AiAssistant() {
 
         <div className="min-w-0 flex-1">
           {showStartMenu ? (
-            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5 sm:p-5">
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-3.5 shadow-lg shadow-black/30 sm:p-5">
               <div className="space-y-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                      <Sparkles className="h-3.5 w-3.5" />
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
                       <span>{currentProviderLabel}</span>
                     </span>
                     <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
@@ -1802,13 +1802,13 @@ export default function AiAssistant() {
                     type="button"
                     aria-label="Закрыть меню"
                     onClick={() => setShowStartMenu(false)}
-                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-950/70 text-slate-400 transition hover:text-white"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-[#050811] text-slate-400 transition hover:text-white"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() =>
@@ -1816,11 +1816,11 @@ export default function AiAssistant() {
                         'Разбери тему простыми словами, по шагам и без воды: '
                       )
                     }
-                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#050811] p-3.5 text-left transition hover:border-emerald-400/60 hover:bg-slate-950"
                   >
                     <BookOpen className="h-5 w-5 text-emerald-400" />
                     <div>
-                      <p className="text-xs font-semibold text-white sm:text-sm">
+                      <p className="text-xs font-bold text-white sm:text-sm">
                         Разобрать тему
                       </p>
                       <p className="mt-0.5 text-[11px] text-slate-400">
@@ -1836,11 +1836,11 @@ export default function AiAssistant() {
                         'Сделай короткий тест по теме с вариантами ответа и пояснениями: '
                       )
                     }
-                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#050811] p-3.5 text-left transition hover:border-emerald-400/60 hover:bg-slate-950"
                   >
                     <FileQuestion className="h-5 w-5 text-emerald-400" />
                     <div>
-                      <p className="text-xs font-semibold text-white sm:text-sm">
+                      <p className="text-xs font-bold text-white sm:text-sm">
                         Мини-тест
                       </p>
                       <p className="mt-0.5 text-[11px] text-slate-400">
@@ -1854,11 +1854,11 @@ export default function AiAssistant() {
                     onClick={() =>
                       handleQuickPreset('', { openFilePicker: true })
                     }
-                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-[#050811] p-3.5 text-left transition hover:border-emerald-400/60 hover:bg-slate-950"
                   >
                     <ImagePlus className="h-5 w-5 text-emerald-400" />
                     <div>
-                      <p className="text-xs font-semibold text-white sm:text-sm">
+                      <p className="text-xs font-bold text-white sm:text-sm">
                         Загрузить фото
                       </p>
                       <p className="mt-0.5 text-[11px] text-slate-400">
@@ -1880,7 +1880,7 @@ export default function AiAssistant() {
                   return (
                     <div
                       key={msg.id}
-                      className="w-full py-1 text-sm leading-relaxed text-slate-200"
+                      className="w-full rounded-2xl border border-slate-800/90 bg-slate-900/85 p-3.5 text-sm leading-relaxed text-slate-100 sm:p-4"
                     >
                       <FormattedAiText rawText={msg.text} />
 
@@ -1911,7 +1911,7 @@ export default function AiAssistant() {
                       )}
 
                       {msg.appliedLogs && msg.appliedLogs.length > 0 && (
-                        <div className="mt-3 space-y-1.5 border-t border-slate-800/80 pt-2.5 text-xs text-emerald-300">
+                        <div className="mt-3 space-y-1.5 border-t border-slate-800 pt-2.5 text-xs font-medium text-emerald-300">
                           {msg.appliedLogs.map((log, idx) => (
                             <div key={idx} className="flex items-start gap-1.5">
                               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
@@ -1922,13 +1922,13 @@ export default function AiAssistant() {
                       )}
 
                       {isLastAssistant && (
-                        <div className="mt-2 flex justify-end">
+                        <div className="mt-2.5 flex justify-end">
                           <button
                             type="button"
                             onClick={() =>
                               void handleCopyMessage(msg.id, msg.text)
                             }
-                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-[#050811] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-200"
                           >
                             {isCopied ? (
                               <>
@@ -1953,14 +1953,14 @@ export default function AiAssistant() {
                 return (
                   <div
                     key={msg.id}
-                    className="ml-auto max-w-[92%] rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-sm leading-relaxed text-emerald-50 sm:max-w-2xl sm:p-4"
+                    className="ml-auto max-w-[92%] rounded-2xl border border-emerald-400/50 bg-emerald-500/20 p-3.5 text-sm font-medium leading-relaxed text-white sm:max-w-2xl sm:p-4"
                   >
                     {msg.images && msg.images.length > 0 && (
                       <div className="mb-2.5 flex flex-wrap gap-2">
                         {msg.images.map((img, idx) => (
                           <div
                             key={`${msg.id}-img-${idx}`}
-                            className="overflow-hidden rounded-xl border border-emerald-500/20 bg-slate-950/60"
+                            className="overflow-hidden rounded-xl border border-emerald-400/35 bg-[#050811]"
                           >
                             <img
                               src={img.previewUrl}
@@ -1980,7 +1980,7 @@ export default function AiAssistant() {
               })}
 
               {isLoading && (
-                <div className="flex items-center gap-2.5 py-1 text-xs text-slate-400">
+                <div className="flex items-center gap-2.5 py-1 text-xs font-medium text-emerald-300">
                   <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-emerald-400" />
                   <span>Думаю...</span>
                 </div>
@@ -1990,21 +1990,21 @@ export default function AiAssistant() {
         </div>
       </div>
 
-      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-800/80 bg-slate-950/90 px-2.5 py-2.5 backdrop-blur-md sm:px-6">
+      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-800 bg-[#050811]/95 px-2.5 py-2.5 backdrop-blur-md sm:px-6">
         <div className="mx-auto w-full max-w-5xl space-y-2">
           {error && (
-            <p className="rounded-xl border border-rose-500/30 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-300">
+            <p className="rounded-xl border border-rose-500/45 bg-rose-950/60 px-3.5 py-2 text-xs font-medium text-rose-200">
               {error}
             </p>
           )}
 
-          <div className="w-full rounded-2xl border border-slate-800 bg-slate-900/95 p-2 shadow-xl shadow-black/45 sm:p-2.5">
+          <div className="w-full rounded-2xl border border-slate-700 bg-slate-900 p-2 shadow-xl shadow-black/60 sm:p-2.5">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((item) => (
                   <div
                     key={item.id}
-                    className="relative h-14 w-14 overflow-hidden rounded-xl border border-emerald-500/35 bg-slate-950 sm:h-16 sm:w-16"
+                    className="relative h-14 w-14 overflow-hidden rounded-xl border border-emerald-400/50 bg-[#050811] sm:h-16 sm:w-16"
                   >
                     <img
                       src={item.previewUrl}
@@ -2015,7 +2015,7 @@ export default function AiAssistant() {
                       type="button"
                       aria-label="Убрать фото"
                       onClick={() => removeAttachment(item.id)}
-                      className="absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-slate-950/85 text-slate-300 transition hover:bg-rose-950 hover:text-rose-200"
+                      className="absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-[#050811]/90 text-slate-200 transition hover:bg-rose-950 hover:text-rose-200"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -2049,7 +2049,7 @@ export default function AiAssistant() {
                 }
                 onClick={() => fileInputRef.current?.click()}
                 title="Прикрепить фото"
-                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40 sm:h-11 sm:w-11"
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-[#050811] text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-300 disabled:opacity-40 sm:h-11 sm:w-11"
               >
                 <ImagePlus className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
@@ -2069,8 +2069,8 @@ export default function AiAssistant() {
                   }
                   className={`inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border transition sm:h-11 sm:w-11 ${
                     isRecording
-                      ? 'animate-pulse border-rose-500/60 bg-rose-500/20 text-rose-300'
-                      : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40'
+                      ? 'animate-pulse border-rose-400 bg-rose-500/25 text-rose-200'
+                      : 'border-slate-700 bg-[#050811] text-slate-200 hover:border-emerald-400/60 hover:text-emerald-300 disabled:opacity-40'
                   }`}
                 >
                   {isRecording ? (
@@ -2110,7 +2110,7 @@ export default function AiAssistant() {
                 disabled={
                   isLoading || (!input.trim() && attachments.length === 0)
                 }
-                className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40 sm:h-11 sm:gap-2 sm:px-4"
+                className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40 sm:h-11 sm:gap-2 sm:px-4"
               >
                 <Send className="h-4 w-4 sm:h-5 sm:w-5" />
                 <span className="hidden sm:inline">Отправить</span>

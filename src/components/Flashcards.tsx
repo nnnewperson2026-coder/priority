@@ -60,11 +60,7 @@ function readCachedUserId(): string | null {
   }
 }
 
-function getNowTimestamp(): number {
-  return Date.now();
-}
-
-function readScheduling(card: FlashcardItem): SchedulingState {
+function readScheduling(card: FlashcardItem, fallbackNow: number): SchedulingState {
   const rec = card as FlashcardItem & Partial<SchedulingState>;
   const intervalDays =
     typeof rec.intervalDays === 'number' &&
@@ -89,14 +85,14 @@ function readScheduling(card: FlashcardItem): SchedulingState {
       ? rec.dueAt
       : card.needsReview
         ? 0
-        : (card.createdAt || getNowTimestamp()) + 3 * DAY_MS;
+        : (card.createdAt || fallbackNow) + 3 * DAY_MS;
 
   return { intervalDays, ease, reps, dueAt };
 }
 
 function isCardDue(card: FlashcardItem, now: number): boolean {
   if (card.needsReview) return true;
-  const sched = readScheduling(card);
+  const sched = readScheduling(card, now);
   return sched.dueAt <= now;
 }
 
@@ -126,7 +122,7 @@ function computeNextSchedule(
   reps: number;
   dueAt: number;
 } {
-  const prev = readScheduling(card);
+  const prev = readScheduling(card, now);
   let ease = prev.ease;
   let reps = prev.reps;
   let intervalDays = prev.intervalDays;
@@ -199,8 +195,12 @@ function computeNextSchedule(
   };
 }
 
-function getRatingHint(card: FlashcardItem, rating: AnkiRating): string {
-  const prev = readScheduling(card);
+function getRatingHint(
+  card: FlashcardItem,
+  rating: AnkiRating,
+  now: number
+): string {
+  const prev = readScheduling(card, now);
   if (rating === 'again') return '10 мин';
   if (rating === 'hard') {
     if (prev.reps === 0) return '12 ч';
@@ -230,6 +230,7 @@ export default function Flashcards() {
   const [cards, setCards] = useState<FlashcardItem[]>(() =>
     loadFlashcardsFromStorage()
   );
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [selectedSubject, setSelectedSubject] = useState<string>('Все');
   const [onlyDue, setOnlyDue] = useState(true);
   const [explainOpen, setExplainOpen] = useState(false);
@@ -259,6 +260,7 @@ export default function Flashcards() {
         loadFlashcardsFromStorage(),
         resolvedUid
       );
+      setNowTs(Date.now());
       setCards(merged);
       return merged;
     },
@@ -270,6 +272,7 @@ export default function Flashcards() {
 
     const syncFromStorage = () => {
       if (!active) return;
+      setNowTs(Date.now());
       setCards(loadFlashcardsFromStorage());
       setStudyIndex(0);
       setFlipped(false);
@@ -284,7 +287,10 @@ export default function Flashcards() {
         loadFlashcardsFromStorage(),
         resolvedUid
       );
-      if (active) setCards(merged);
+      if (active) {
+        setNowTs(Date.now());
+        setCards(merged);
+      }
     };
 
     void runSyncForUser(initialUserId);
@@ -341,16 +347,14 @@ export default function Flashcards() {
     return cards.filter((c) => c.subjectName === activeSubject);
   }, [cards, activeSubject]);
 
-  const nowTs = getNowTimestamp();
-
   const dueCount = useMemo(
     () => scopePool.filter((c) => isCardDue(c, nowTs)).length,
     [scopePool, nowTs]
   );
 
   const newCount = useMemo(
-    () => scopePool.filter((c) => readScheduling(c).reps === 0).length,
-    [scopePool]
+    () => scopePool.filter((c) => readScheduling(c, nowTs).reps === 0).length,
+    [scopePool, nowTs]
   );
 
   const learnedCount = useMemo(
@@ -392,6 +396,7 @@ export default function Flashcards() {
     next: FlashcardItem[],
     changedCards: readonly FlashcardItem[]
   ) => {
+    setNowTs(Date.now());
     setCards(next);
     saveFlashcardsToStorage(next);
     void (async () => {
@@ -442,7 +447,7 @@ export default function Flashcards() {
     const back = backInput.trim();
     if (!front || !back) return;
 
-    const now = getNowTimestamp();
+    const now = Date.now();
     const created = {
       id: `fc-${now}-${Math.random().toString(36).slice(2, 6)}`,
       front,
@@ -469,7 +474,7 @@ export default function Flashcards() {
   const handleRateCard = useCallback(
     (rating: AnkiRating) => {
       if (!currentCard) return;
-      const now = getNowTimestamp();
+      const now = Date.now();
       const nextSched = computeNextSchedule(currentCard, rating, now);
       let updatedCard: FlashcardItem | null = null;
 
@@ -524,6 +529,7 @@ export default function Flashcards() {
 
   const handleDeleteCard = (id: string) => {
     const next = cards.filter((c) => c.id !== id);
+    setNowTs(Date.now());
     setCards(next);
     saveFlashcardsToStorage(next);
     void (async () => {
@@ -561,11 +567,13 @@ export default function Flashcards() {
     setEditingId(null);
   };
 
-  const currentSched = currentCard ? readScheduling(currentCard) : null;
+  const currentSched = currentCard
+    ? readScheduling(currentCard, nowTs)
+    : null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-3.5 px-1 pb-6 sm:space-y-4 sm:px-2 md:px-1">
-      <header className="flex flex-col gap-2.5 pl-10 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pl-12 md:pl-0">
+    <div className="mx-auto max-w-6xl space-y-3.5 px-0.5 pb-6 sm:space-y-4 sm:px-2 md:px-1">
+      <header className="flex flex-col gap-2.5 pl-12 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pl-14 md:pl-0">
         <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Карточки
@@ -575,22 +583,22 @@ export default function Flashcards() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setExplainOpen((prev) => !prev)}
-            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
               explainOpen
                 ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
                 : 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-sky-500/40 hover:text-sky-200'
             }`}
           >
-            <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-            <span>Что такое карточки?</span>
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>Что это?</span>
             {explainOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             )}
           </button>
 
@@ -598,22 +606,22 @@ export default function Flashcards() {
             <button
               type="button"
               onClick={handleShuffleDeck}
-              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 sm:px-3"
             >
-              <Shuffle className="h-3.5 w-3.5 text-emerald-400" />
+              <Shuffle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
               <span>Перемешать</span>
             </button>
           )}
 
           {scopePool.some(
-            (c) => !isCardDue(c, nowTs) || readScheduling(c).reps > 0
+            (c) => !isCardDue(c, nowTs) || readScheduling(c, nowTs).reps > 0
           ) && (
             <button
               type="button"
               onClick={handleResetProgressInScope}
-              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-amber-500/40 hover:text-amber-200"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-amber-500/40 hover:text-amber-200 sm:px-3"
             >
-              <RotateCw className="h-3.5 w-3.5 text-amber-400" />
+              <RotateCw className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>Сбросить</span>
             </button>
           )}
@@ -621,9 +629,9 @@ export default function Flashcards() {
           <button
             type="button"
             onClick={() => setShowCreateForm((prev) => !prev)}
-            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+            className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:px-3.5"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             <span>Новая карточка</span>
           </button>
         </div>
@@ -681,21 +689,21 @@ export default function Flashcards() {
       )}
 
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5">
+        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-2.5 py-2.5 sm:px-3">
           <p className="text-[11px] text-slate-400">Новые</p>
           <p className="mt-0.5 font-mono text-base font-bold text-sky-300 sm:text-lg">
             {newCount}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5">
+        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-2.5 py-2.5 sm:px-3">
           <p className="text-[11px] text-slate-400">К повтору</p>
           <p className="mt-0.5 font-mono text-base font-bold text-amber-300 sm:text-lg">
             {dueCount}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5">
+        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 px-2.5 py-2.5 sm:px-3">
           <p className="text-[11px] text-slate-400">Освоено</p>
           <p className="mt-0.5 font-mono text-base font-bold text-emerald-300 sm:text-lg">
             {learnedCount} / {scopePool.length}
@@ -703,9 +711,9 @@ export default function Flashcards() {
         </div>
 
         <div className="col-span-3 flex flex-col justify-center rounded-2xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5 sm:col-span-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Прогресс ({activeSubject})</span>
-            <span className="font-mono font-semibold text-emerald-300">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span className="truncate">Прогресс ({activeSubject})</span>
+            <span className="shrink-0 font-mono font-semibold text-emerald-300">
               {masteryPercent}%
             </span>
           </div>
@@ -804,7 +812,7 @@ export default function Flashcards() {
       {currentCard && currentSched ? (
         <div className="space-y-3.5 rounded-2xl border border-slate-800/90 bg-slate-900/70 p-3.5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-emerald-300">
                 <BookOpen className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{currentCard.subjectName}</span>
@@ -841,14 +849,14 @@ export default function Flashcards() {
                 value={editSubject}
                 onChange={(e) => setEditSubject(e.target.value)}
                 placeholder="Предмет"
-                className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 text-sm text-white outline-none focus:border-emerald-500"
+                className="h-11 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 text-sm text-white outline-none focus:border-emerald-500"
               />
               <input
                 type="text"
                 value={editFront}
                 onChange={(e) => setEditFront(e.target.value)}
                 placeholder="Вопрос или термин"
-                className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 text-sm text-white outline-none focus:border-emerald-500"
+                className="h-11 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 text-sm text-white outline-none focus:border-emerald-500"
               />
               <textarea
                 rows={3}
@@ -857,18 +865,18 @@ export default function Flashcards() {
                 placeholder="Ответ"
                 className="w-full rounded-xl border border-slate-800 bg-slate-900 p-3 text-sm text-white outline-none focus:border-emerald-500"
               />
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setEditingId(null)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                  className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>Отмена</span>
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                  className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>Сохранить</span>
@@ -880,7 +888,7 @@ export default function Flashcards() {
               <button
                 type="button"
                 onClick={() => setFlipped((prev) => !prev)}
-                className="flex min-h-[185px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-950/85 p-4 text-center transition hover:border-emerald-500/40 sm:min-h-[220px] sm:p-6"
+                className="flex min-h-[180px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-950/85 p-4 text-center transition hover:border-emerald-500/40 sm:min-h-[220px] sm:p-6"
               >
                 <span className="mb-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                   {flipped ? 'Ответ' : 'Вопрос / термин'}
@@ -889,7 +897,7 @@ export default function Flashcards() {
                   {flipped ? currentCard.back : currentCard.front}
                 </p>
                 <span className="mt-4 inline-flex items-center gap-1.5 text-xs text-slate-400">
-                  <RotateCw className="h-3.5 w-3.5 text-emerald-400" />
+                  <RotateCw className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span>
                     {flipped
                       ? 'Нажми, чтобы вернуться к вопросу'
@@ -923,7 +931,7 @@ export default function Flashcards() {
                   <span className="font-semibold text-slate-400">
                     Твой ответ:{' '}
                   </span>
-                  <span>{selfCheckInput.trim()}</span>
+                  <span className="break-words">{selfCheckInput.trim()}</span>
                 </div>
               )}
             </>
@@ -934,44 +942,44 @@ export default function Flashcards() {
               <button
                 type="button"
                 onClick={() => handleRateCard('again')}
-                className="flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-2 text-rose-200 transition hover:bg-rose-950/45"
+                className="flex min-h-[50px] cursor-pointer flex-col items-center justify-center rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-2 text-rose-200 transition hover:bg-rose-950/45"
               >
                 <span className="text-xs font-semibold">1 · Снова</span>
                 <span className="font-mono text-[11px] text-rose-300/80">
-                  {getRatingHint(currentCard, 'again')}
+                  {getRatingHint(currentCard, 'again', nowTs)}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleRateCard('hard')}
-                className="flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-xl border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-amber-200 transition hover:bg-amber-950/45"
+                className="flex min-h-[50px] cursor-pointer flex-col items-center justify-center rounded-xl border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-amber-200 transition hover:bg-amber-950/45"
               >
                 <span className="text-xs font-semibold">2 · Трудно</span>
                 <span className="font-mono text-[11px] text-amber-300/80">
-                  {getRatingHint(currentCard, 'hard')}
+                  {getRatingHint(currentCard, 'hard', nowTs)}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleRateCard('good')}
-                className="flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-600/25 px-3 py-2 text-emerald-100 transition hover:bg-emerald-600/35"
+                className="flex min-h-[50px] cursor-pointer flex-col items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-600/25 px-3 py-2 text-emerald-100 transition hover:bg-emerald-600/35"
               >
                 <span className="text-xs font-semibold">3 · Хорошо</span>
                 <span className="font-mono text-[11px] text-emerald-300">
-                  {getRatingHint(currentCard, 'good')}
+                  {getRatingHint(currentCard, 'good', nowTs)}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleRateCard('easy')}
-                className="flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-xl border border-sky-500/35 bg-sky-950/25 px-3 py-2 text-sky-200 transition hover:bg-sky-950/45"
+                className="flex min-h-[50px] cursor-pointer flex-col items-center justify-center rounded-xl border border-sky-500/35 bg-sky-950/25 px-3 py-2 text-sky-200 transition hover:bg-sky-950/45"
               >
                 <span className="text-xs font-semibold">4 · Легко</span>
                 <span className="font-mono text-[11px] text-sky-300/80">
-                  {getRatingHint(currentCard, 'easy')}
+                  {getRatingHint(currentCard, 'easy', nowTs)}
                 </span>
               </button>
             </div>
@@ -981,11 +989,11 @@ export default function Flashcards() {
                 <button
                   type="button"
                   onClick={() => handleRateCard('good')}
-                  className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                  className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:w-auto"
                 >
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
-                    Уже знаю ({getRatingHint(currentCard, 'good')})
+                    Уже знаю ({getRatingHint(currentCard, 'good', nowTs)})
                   </span>
                 </button>
               </div>
@@ -996,7 +1004,7 @@ export default function Flashcards() {
             <button
               type="button"
               onClick={startEditCurrent}
-              className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300 sm:flex-initial"
+              className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300 sm:flex-initial"
             >
               <Pencil className="h-3.5 w-3.5" />
               <span>Изменить</span>
@@ -1005,7 +1013,7 @@ export default function Flashcards() {
             <button
               type="button"
               onClick={() => handleDeleteCard(currentCard.id)}
-              className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300 sm:flex-initial"
+              className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300 sm:flex-initial"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Удалить</span>

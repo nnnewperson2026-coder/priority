@@ -1,6 +1,5 @@
 import { useEffect, useState, type DragEvent } from 'react';
 import {
-  Bell,
   Bot,
   BookOpen,
   CalendarDays,
@@ -20,11 +19,12 @@ import Schedule from './components/Schedule';
 import Grades from './components/Grades';
 import Subjects from './components/Subjects';
 import Homework from './components/Homework';
-import Reminders from './components/Reminders';
 import ProfileModal from './components/ProfileModal';
 import AiAssistant from './components/AiAssistant';
 import Flashcards from './components/Flashcards';
+import TodayPlan from './components/TodayPlan';
 import {
+  DATA_SYNC_EVENT,
   getCachedActiveUser,
   normalizeUsername,
   pullLatestStateFromCloud,
@@ -33,7 +33,7 @@ import {
   syncUserStateToCloud,
 } from './auth';
 
-type AppPageId = DashboardPageId;
+type AppPageId = DashboardPageId | 'today';
 
 const TOP_NAV_ITEMS: Array<{
   id: AppPageId;
@@ -41,11 +41,11 @@ const TOP_NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'dashboard', label: 'Главная', icon: LayoutDashboard },
+  { id: 'today', label: 'Сегодня', icon: CheckSquare },
   { id: 'subjects', label: 'Предметы', icon: BookOpen },
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
   { id: 'grades', label: 'Оценки', icon: GraduationCap },
   { id: 'homework', label: 'ДЗ', icon: CheckSquare },
-  { id: 'reminders', label: 'Напоминания', icon: Bell },
   { id: 'flashcards', label: 'Карточки', icon: Layers },
   { id: 'ai', label: 'ИИ-чат', icon: Bot },
 ];
@@ -103,6 +103,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     getCachedActiveUser()
   );
+  // Стартуем с Главной, а не с «Сегодня»
   const [activePage, setActivePage] = useState<AppPageId>('dashboard');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -189,14 +190,14 @@ export default function App() {
       }
     };
 
-    window.addEventListener('priority:data-updated', triggerSync);
+    window.addEventListener(DATA_SYNC_EVENT, triggerSync);
     window.addEventListener('storage', triggerSync);
     window.addEventListener('beforeunload', flushNow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.clearTimeout(debounceTimer);
-      window.removeEventListener('priority:data-updated', triggerSync);
+      window.removeEventListener(DATA_SYNC_EVENT, triggerSync);
       window.removeEventListener('storage', triggerSync);
       window.removeEventListener('beforeunload', flushNow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -208,7 +209,7 @@ export default function App() {
     if (latestUser) {
       void syncUserStateToCloud(latestUser);
     }
-    setActivePage(page as AppPageId);
+    setActivePage(page);
     setIsMenuOpen(false);
   };
 
@@ -297,7 +298,14 @@ export default function App() {
   const renderPage = () => {
     switch (activePage) {
       case 'dashboard':
-        return <Dashboard key={currentUser.id} onNavigate={handleNavigate} />;
+        return (
+          <Dashboard
+            key={currentUser.id}
+            onNavigate={handleNavigate as never}
+          />
+        );
+      case 'today':
+        return <TodayPlan key={currentUser.id} userId={currentUser.id} />;
       case 'subjects':
         return <Subjects key={currentUser.id} />;
       case 'schedule':
@@ -308,14 +316,17 @@ export default function App() {
         return (
           <Homework key={currentUser.id} onNavigate={handleNavigate as never} />
         );
-      case 'reminders':
-        return <Reminders key={currentUser.id} />;
       case 'flashcards':
         return <Flashcards key={currentUser.id} />;
       case 'ai':
         return <AiAssistant key={currentUser.id} />;
       default:
-        return <Dashboard key={currentUser.id} onNavigate={handleNavigate} />;
+        return (
+          <Dashboard
+            key={currentUser.id}
+            onNavigate={handleNavigate as never}
+          />
+        );
     }
   };
 

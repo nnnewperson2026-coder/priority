@@ -1,3 +1,4 @@
+
 import { useState, type FormEvent } from 'react';
 import type { AuthUser } from '../types';
 import { signInWithCloud, signUpWithCloud } from '../auth';
@@ -109,8 +110,8 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:p-8 space-y-6">
+    <div className="min-h-screen bg-[#050811] text-white flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-md rounded-2xl border border-slate-700/90 bg-slate-900 p-6 sm:p-8 space-y-6 shadow-2xl shadow-black/60">
         <div className="space-y-3">
           <div>
             <div className="flex items-baseline gap-1.5 select-none">
@@ -119,24 +120,26 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </h1>
               <span className="h-2 w-2 rounded-full bg-emerald-400 inline-block shrink-0" />
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs font-medium text-slate-400 mt-0.5">
               {mode === 'login' ? 'Вход в аккаунт' : 'Создание аккаунта'}
             </p>
           </div>
 
           {!isSupabaseConfigured && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-300">
+            <div className="rounded-xl border border-amber-400/45 bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-200">
               Не найдены ключи подключения к базе данных.
             </div>
           )}
         </div>
 
-        <div className="flex gap-1.5 rounded-xl bg-slate-950 p-1 border border-slate-800">
+        <div className="flex gap-1.5 rounded-xl bg-[#050811] p-1 border border-slate-800">
           <button
             type="button"
             onClick={() => switchMode('login')}
-            className={`flex-1 rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
-              mode === 'login' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+            className={`flex-1 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+              mode === 'login'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-400 hover:text-white'
             }`}
           >
             Вход
@@ -144,8 +147,10 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <button
             type="button"
             onClick={() => switchMode('register')}
-            className={`flex-1 rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
-              mode === 'register' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+            className={`flex-1 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+              mode === 'register'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-400 hover:text-white'
             }`}
           >
             Регистрация
@@ -155,7 +160,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'login' ? (
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                 Email или юзернейм
               </label>
               <input
@@ -164,12 +169,12 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="name@example.com или username"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+                className="w-full rounded-xl border border-slate-700 bg-[#050811] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
               />
             </div>
           ) : (
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                 Email
               </label>
               <input
@@ -178,13 +183,13 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@example.com"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+                className="w-full rounded-xl border border-slate-700 bg-[#050811] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-200 mb-1.5">
               Пароль
             </label>
             <div className="relative">
@@ -194,7 +199,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Минимум 6 символов"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-3.5 pr-11 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+                className="w-full rounded-xl border border-slate-700 bg-[#050811] pl-3.5 pr-11 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
               />
               <button
                 type="button"
@@ -209,7 +214,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
           {mode === 'register' && (
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                 Повторите пароль
               </label>
               <div className="relative">
@@ -219,7 +224,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Введите пароль ещё раз"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-3.5 pr-11 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+                  className="w-full rounded-xl border border-slate-700 bg-[#050811] pl-3.5 pr-11 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400"
                 />
                 <button
                   type="button"
@@ -234,13 +239,13 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           )}
 
           {errorMessage && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-300">
+            <div className="rounded-xl border border-rose-500/45 bg-rose-950/60 px-3.5 py-2.5 text-xs font-medium text-rose-200">
               {errorMessage}
             </div>
           )}
 
           {infoMessage && (
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-300">
+            <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/50 px-3.5 py-2.5 text-xs font-medium text-emerald-200">
               {infoMessage}
             </div>
           )}
@@ -248,7 +253,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+            className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
           >
             {loading
               ? 'Загрузка...'

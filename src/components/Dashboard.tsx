@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
@@ -161,7 +162,6 @@ function readDashboardSnapshot() {
     // ignore
   }
 
-  // Считаем средний балл так же, как в «Предметах»: по округлённым баллам предметов
   const yearGrades = yearCalculated
     ? subjects
         .map((s) => s.yearGrade)
@@ -357,16 +357,20 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+      <header className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/95 p-4 sm:flex-row sm:items-center sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300">
+            <span className="rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-200">
               {snap.activeQuarter}-я четверть
             </span>
-            <span>·</span>
-            <span>Предметов: {snap.subjectsCount}</span>
-            <span>·</span>
-            <span>Оценок: {snap.gradesCount}</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-300">
+              Предметов: <strong className="text-white">{snap.subjectsCount}</strong>
+            </span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-300">
+              Оценок: <strong className="text-white">{snap.gradesCount}</strong>
+            </span>
           </div>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Главная
@@ -376,7 +380,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <button
           type="button"
           onClick={() => go('ai')}
-          className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:text-sm"
+          className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 sm:text-sm"
         >
           <Bot className="h-4 w-4 shrink-0" />
           <span>ИИ-помощник</span>
@@ -384,8 +388,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       </header>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="min-w-0 rounded-2xl border border-emerald-500/45 bg-slate-900 p-4 box-border shadow-md shadow-black/25">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-300">
             <span className="truncate">Средний балл</span>
             <GraduationCap className="h-4 w-4 shrink-0 text-emerald-400" />
           </div>
@@ -395,8 +399,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             </span>
             {diff !== null && (
               <span
-                className={`text-xs font-semibold ${
-                  diff >= 0 ? 'text-emerald-400' : 'text-amber-300'
+                className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${
+                  diff >= 0
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-200'
                 }`}
               >
                 {diff >= 0 ? `+${diff.toFixed(2)}` : diff.toFixed(2)} к цели
@@ -408,8 +414,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           </p>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border">
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
             <span className="truncate">Желаемый СБ</span>
             <Target className="h-4 w-4 shrink-0 text-emerald-400" />
           </div>
@@ -419,15 +425,15 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           <button
             type="button"
             onClick={() => go('subjects')}
-            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-emerald-400 hover:underline"
+            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-emerald-300 hover:underline"
           >
             <span>Предметы и цели</span>
             <ArrowRight className="h-3 w-3 shrink-0" />
           </button>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border">
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
             <span className="truncate">Домашние задания</span>
             <CheckSquare className="h-4 w-4 shrink-0 text-emerald-400" />
           </div>
@@ -437,45 +443,38 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           <button
             type="button"
             onClick={() => go('homework')}
-            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-emerald-400 hover:underline"
+            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-emerald-300 hover:underline"
           >
             <span>Открыть список ДЗ</span>
             <ArrowRight className="h-3 w-3 shrink-0" />
           </button>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border">
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
             <span className="truncate">Напоминания</span>
             <Bell className="h-4 w-4 shrink-0 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-white sm:text-3xl">
             {snap.activeReminders.length}
           </div>
-          <button
-            type="button"
-            onClick={() => go('reminders')}
-            className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-emerald-400 hover:underline"
-          >
-            <span>Все напоминания</span>
-            <ArrowRight className="h-3 w-3 shrink-0" />
-          </button>
+          
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border sm:p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <CalendarDays className="h-4 w-4 shrink-0 text-emerald-400" />
-              <h2 className="truncate text-sm font-semibold text-white">
+              <h2 className="truncate text-sm font-bold text-white">
                 Уроки · {snap.todayName}
               </h2>
             </div>
             <button
               type="button"
               onClick={() => go('schedule')}
-              className="shrink-0 cursor-pointer text-xs text-emerald-400 hover:underline"
+              className="shrink-0 cursor-pointer text-xs font-semibold text-emerald-300 hover:underline"
             >
               Расписание
             </button>
@@ -490,7 +489,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               {snap.todayLessons.map((lesson, idx) => (
                 <li
                   key={`${idx}-${lesson}`}
-                  className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-2 text-xs text-slate-200 sm:text-sm"
+                  className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-800 bg-[#050811] px-3 py-2 text-xs font-medium text-white sm:text-sm"
                 >
                   <span className="shrink-0 font-mono text-xs font-bold text-emerald-400">
                     {idx + 1}.
@@ -502,18 +501,18 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           )}
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border sm:p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <CheckSquare className="h-4 w-4 shrink-0 text-emerald-400" />
-              <h2 className="truncate text-sm font-semibold text-white">
+              <h2 className="truncate text-sm font-bold text-white">
                 Ближайшие ДЗ и дела
               </h2>
             </div>
             <button
               type="button"
               onClick={() => go('homework')}
-              className="shrink-0 cursor-pointer text-xs text-emerald-400 hover:underline"
+              className="shrink-0 cursor-pointer text-xs font-semibold text-emerald-300 hover:underline"
             >
               Все
             </button>
@@ -524,19 +523,19 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               <div
                 key={rem.id}
                 onClick={() => go('reminders')}
-                className="cursor-pointer rounded-xl border border-amber-500/25 bg-amber-950/15 px-3 py-2 transition hover:border-amber-500/45"
+                className="cursor-pointer rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-2 transition hover:border-amber-400/70"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-amber-300">
-                  <span className="truncate font-medium">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-200">
+                  <span className="truncate">
                     Напоминание{rem.subjectName ? ` · ${rem.subjectName}` : ''}
                   </span>
                   {rem.remindAt && (
-                    <span className="shrink-0 font-mono text-[10px] text-amber-200/80">
+                    <span className="shrink-0 font-mono text-[10px] text-amber-200">
                       {rem.remindAt}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 break-words text-xs font-medium text-white">
+                <p className="mt-0.5 break-words text-xs font-semibold text-white">
                   {rem.title}
                 </p>
               </div>
@@ -546,17 +545,17 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               <div
                 key={hw.id}
                 onClick={() => go('homework')}
-                className="cursor-pointer rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-2 transition hover:border-slate-700"
+                className="cursor-pointer rounded-xl border border-slate-800 bg-[#050811] px-3 py-2 transition hover:border-slate-600"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-300">
-                  <span className="truncate font-medium">{hw.subjectName}</span>
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-300">
+                  <span className="truncate">{hw.subjectName}</span>
                   {hw.dueDate && (
                     <span className="shrink-0 font-mono text-[10px] text-slate-400">
                       {hw.dueDate}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 break-words text-xs text-slate-200">
+                <p className="mt-0.5 break-words text-xs font-medium text-white">
                   {hw.task}
                 </p>
               </div>
@@ -570,52 +569,52 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           </div>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 box-border sm:p-5">
+        <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 box-border sm:p-5">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 shrink-0 text-emerald-400" />
-            <h2 className="truncate text-sm font-semibold text-white">
+            <h2 className="truncate text-sm font-bold text-white">
               Быстрый переход
             </h2>
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            Карточек в наборе: {snap.flashcardsCount}
+            Карточек в наборе: <strong className="text-slate-200">{snap.flashcardsCount}</strong>
           </p>
 
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
             <button
               type="button"
               onClick={() => go('grades')}
-              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-white"
+              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-[#050811] px-3.5 py-2.5 text-left text-xs font-semibold text-white transition hover:border-emerald-400/50"
             >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <GraduationCap className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate">Журнал оценок</span>
               </span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             </button>
 
             <button
               type="button"
               onClick={() => go('subjects')}
-              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-white"
+              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-[#050811] px-3.5 py-2.5 text-left text-xs font-semibold text-white transition hover:border-emerald-400/50"
             >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate">Предметы и четверти</span>
               </span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             </button>
 
             <button
               type="button"
               onClick={() => go('flashcards')}
-              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-white"
+              className="flex min-w-0 cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-[#050811] px-3.5 py-2.5 text-left text-xs font-semibold text-white transition hover:border-emerald-400/50"
             >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <Layers className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate">Карточки для повторения</span>
               </span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             </button>
           </div>
         </div>

@@ -35,35 +35,6 @@ export interface AiHistoryTurn {
   quiz?: AiQuizPayload | null;
 }
 
-interface ScheduleDayPatchAction {
-  type: 'set_schedule_day';
-  day: string;
-  lessons: string[];
-  clearExisting?: boolean;
-}
-
-interface ScheduleWeekPatchAction {
-  type: 'set_schedule_week';
-  schedule: Record<string, string[]>;
-  replaceWeek?: boolean;
-}
-
-interface AddFlashcardsBatchAction {
-  type: 'add_flashcards';
-  subjectName?: string;
-  cards: Array<{
-    front: string;
-    back: string;
-    subjectName?: string;
-  }>;
-}
-
-type ExtendedAiAction =
-  | AiAction
-  | ScheduleDayPatchAction
-  | ScheduleWeekPatchAction
-  | AddFlashcardsBatchAction;
-
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
@@ -77,6 +48,7 @@ const PENDING_CHAT_SYNC_PREFIX = 'priority_ai_pending_sync_v1_';
 const AI_CHATS_TABLE = 'ai_chat_sessions';
 const FLASHCARDS_TABLE = 'flashcards';
 const HOMEWORK_TABLE = 'homework';
+const USER_PROFILES_TABLE = 'user_profiles';
 const PENDING_HOMEWORK_SYNC_PREFIX = 'priority_hw_pending_sync_v1_';
 const PENDING_FLASHCARD_SYNC_PREFIX = 'priority_fc_pending_sync_v1_';
 const DELETED_HOMEWORK_IDS_PREFIX = 'priority_hw_deleted_ids_v1_';
@@ -173,6 +145,61 @@ export async function resolveSupabaseUserId(
     }
   }
   return fallbackUserId?.trim() || resolveCurrentUserId(null);
+}
+
+export async function syncScheduleToSupabase(
+  scheduleMap: Record<string, string[]>,
+  saturdayEnabled: boolean,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!supabase) return false;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+  if (!uid) return false;
+
+  try {
+    const { data: existingRow } = await supabase
+      .from(USER_PROFILES_TABLE)
+      .select('app_state')
+      .eq('user_id', uid)
+      .maybeSingle();
+
+    let currentAppState: Record<string, unknown> = {};
+    if (existingRow?.app_state) {
+      if (typeof existingRow.app_state === 'string') {
+        try {
+          const parsed = JSON.parse(existingRow.app_state);
+          if (parsed && typeof parsed === 'object') {
+            currentAppState = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // ignore
+        }
+      } else if (typeof existingRow.app_state === 'object') {
+        currentAppState = {
+          ...(existingRow.app_state as Record<string, unknown>),
+        };
+      }
+    }
+
+    const nextAppState: Record<string, unknown> = {
+      ...currentAppState,
+      [SCHEDULE_STORAGE_KEY]: JSON.stringify(scheduleMap),
+      [SATURDAY_ENABLED_STORAGE_KEY]: String(saturdayEnabled),
+    };
+
+    const { error } = await supabase.from(USER_PROFILES_TABLE).upsert(
+      {
+        user_id: uid,
+        app_state: nextAppState,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 function readIdSet(key: string): Set<string> {
@@ -859,7 +886,7 @@ export function createDefaultWelcomeMessage(): AiChatMessageItem {
   return {
     id: 'welcome',
     role: 'assistant',
-    text: 'Закинь фото расписания или страниц параграфа, напиши оценки, ДЗ, попроси сделать карточки или мини-тест.',
+    text: 'Закинь фото расписания или страниц параграфа, напиши оценки, ДЗ, попроси изменить расписание, сделать карточки или мини-тест.',
     createdAt: Date.now(),
   };
 }
@@ -1589,9 +1616,68 @@ function normalizeLessonSlotArray(
   });
 }
 
-export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
+function formatDayDiffSummary(
+  dayName: string,
+  beforeSlots: readonly string[],
+  afterSlots: readonly string[]
+): string {
+  const changes: string[] = [];
+  for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
+    const prevVal = safeStr(beforeSlots[i]).trim();
+    const nextVal = safeStr(afterSlots[i]).trim();
+    if (prevVal !== nextVal) {
+      if (prevVal && nextVal) {
+        changes.push(`${i + 1}-й: ${prevVal} → ${nextVal}`);
+      } else if (!prevVal && nextVal) {
+        changes.push(`${i + 1}-й: пусто → ${nextVal}`);
+      } else if (prevVal && !nextVal) {
+        changes.push(`${i + 1}-й: ${prevVal} → очищено`);
+      }
+    }
+  }
+  if (changes.length === 0) {
+    return `Расписание на ${dayName} без изменений.`;
+  }
+  return `Расписание (${dayName}): ${changes.join(', ')}.`;
+}
+
+export function applyAiActions(actions: readonly AiAction[]): {
+  appliedLogs: string[];
+  scheduleChanged: boolean;
+  scheduleMap: Record<string, string[]>;
+  saturdayEnabled: boolean;
+} {
   const appliedLogs: string[] = [];
-  if (!Array.isArray(actions) || actions.length === 0) return appliedLogs;
+  let saturdayEnabled = isSaturdayEnabledForLesson();
+
+  const scheduleObj: Record<string, string[]> = Object.fromEntries(
+    ALL_DAYS.map((d) => [d, Array.from({ length: LESSONS_PER_DAY }, () => '')])
+  );
+  try {
+    const rawSched = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+    if (rawSched) {
+      const parsed = JSON.parse(rawSched) as Record<string, unknown>;
+      for (const d of ALL_DAYS) {
+        const list = parsed?.[d];
+        scheduleObj[d] = Array.isArray(list)
+          ? Array.from({ length: LESSONS_PER_DAY }, (_, i) =>
+              typeof list[i] === 'string' ? list[i] : ''
+            )
+          : Array.from({ length: LESSONS_PER_DAY }, () => '');
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (!Array.isArray(actions) || actions.length === 0) {
+    return {
+      appliedLogs,
+      scheduleChanged: false,
+      scheduleMap: scheduleObj,
+      saturdayEnabled,
+    };
+  }
 
   let subjectsObj: {
     desiredAverage: number;
@@ -1650,33 +1736,12 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
     // ignore
   }
 
-  const scheduleObj: Record<string, string[]> = Object.fromEntries(
-    ALL_DAYS.map((d) => [d, Array.from({ length: LESSONS_PER_DAY }, () => '')])
-  );
-  try {
-    const rawSched = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
-    if (rawSched) {
-      const parsed = JSON.parse(rawSched) as Record<string, unknown>;
-      for (const d of ALL_DAYS) {
-        const list = parsed?.[d];
-        scheduleObj[d] = Array.isArray(list)
-          ? Array.from({ length: LESSONS_PER_DAY }, (_, i) =>
-              typeof list[i] === 'string' ? list[i] : ''
-            )
-          : Array.from({ length: LESSONS_PER_DAY }, () => '');
-      }
-    }
-  } catch {
-    // ignore
-  }
-
   let homeworkList = loadHomeworkFromStorage();
   const addedHomeworkItems: HomeworkItem[] = [];
   let subjectsChanged = false;
   let gradesChanged = false;
   let homeworkChanged = false;
   let scheduleChanged = false;
-  let saturdayChangedToTrue = false;
 
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
@@ -1806,27 +1871,44 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         const matched = subjTitle
           ? matchSubject(subjTitle, subjectsObj.subjects).name
           : '';
-        const currentDayArr =
-          scheduleObj[dayName] ??
-          Array.from({ length: LESSONS_PER_DAY }, () => '');
+        const currentDayArr = [
+          ...(scheduleObj[dayName] ??
+            Array.from({ length: LESSONS_PER_DAY }, () => '')),
+        ];
+        const prevLesson = safeStr(currentDayArr[slotIdx]).trim();
         currentDayArr[slotIdx] = matched;
         scheduleObj[dayName] = currentDayArr;
         scheduleChanged = true;
 
         if (dayName === 'Суббота' && matched) {
-          saturdayChangedToTrue = true;
+          saturdayEnabled = true;
         }
-        appliedLogs.push(
-          matched
-            ? `Расписание: ${dayName}, ${slotIdx + 1}-й урок → «${matched}».`
-            : `Расписание: ${dayName}, ${slotIdx + 1}-й урок очищен.`
-        );
+
+        if (matched && prevLesson && prevLesson !== matched) {
+          appliedLogs.push(
+            `Расписание: ${dayName}, ${slotIdx + 1}-й урок изменён (${prevLesson} → ${matched}).`
+          );
+        } else if (matched) {
+          appliedLogs.push(
+            `Расписание: ${dayName}, ${slotIdx + 1}-й урок → «${matched}».`
+          );
+        } else if (prevLesson) {
+          appliedLogs.push(
+            `Расписание: ${dayName}, ${slotIdx + 1}-й урок очищен (было «${prevLesson}»).`
+          );
+        } else {
+          appliedLogs.push(`Расписание: ${dayName}, ${slotIdx + 1}-й урок очищен.`);
+        }
       }
     }
 
     if (action.type === 'set_schedule_day') {
       const dayName = normalizeDayName(action.day);
       if (dayName) {
+        const prevArr = [
+          ...(scheduleObj[dayName] ??
+            Array.from({ length: LESSONS_PER_DAY }, () => '')),
+        ];
         const incomingSlots = normalizeLessonSlotArray(
           action.lessons,
           subjectsObj.subjects
@@ -1834,10 +1916,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         const shouldClear = action.clearExisting !== false;
         const baseArr = shouldClear
           ? Array.from({ length: LESSONS_PER_DAY }, () => '')
-          : [
-              ...(scheduleObj[dayName] ??
-                Array.from({ length: LESSONS_PER_DAY }, () => '')),
-            ];
+          : [...prevArr];
 
         for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
           if (shouldClear || incomingSlots[i]) {
@@ -1850,14 +1929,10 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
 
         const filledCount = baseArr.filter(Boolean).length;
         if (dayName === 'Суббота' && filledCount > 0) {
-          saturdayChangedToTrue = true;
+          saturdayEnabled = true;
         }
 
-        appliedLogs.push(
-          filledCount > 0
-            ? `Расписание на ${dayName} заполнено (${filledCount} ${filledCount === 1 ? 'урок' : filledCount < 5 ? 'урока' : 'уроков'}).`
-            : `Расписание на ${dayName} очищено.`
-        );
+        appliedLogs.push(formatDayDiffSummary(dayName, prevArr, baseArr));
       }
     }
 
@@ -1867,6 +1942,15 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
           ? action.schedule
           : {};
       const shouldReplace = action.replaceWeek !== false;
+      const prevByDay = Object.fromEntries(
+        ALL_DAYS.map((d) => [
+          d,
+          [
+            ...(scheduleObj[d] ??
+              Array.from({ length: LESSONS_PER_DAY }, () => '')),
+          ],
+        ])
+      );
 
       if (shouldReplace) {
         for (const d of ALL_DAYS) {
@@ -1875,7 +1959,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
       }
 
       let updatedDaysCount = 0;
-      let totalFilledLessons = 0;
+      const daySummaries: string[] = [];
 
       for (const [rawDayKey, rawDayLessons] of Object.entries(rawMap)) {
         const dayName = normalizeDayName(rawDayKey);
@@ -1903,15 +1987,21 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         updatedDaysCount += 1;
 
         const dayLessonsCount = currentSlots.filter(Boolean).length;
-        totalFilledLessons += dayLessonsCount;
         if (dayName === 'Суббота' && dayLessonsCount > 0) {
-          saturdayChangedToTrue = true;
+          saturdayEnabled = true;
+        }
+
+        const beforeDay = prevByDay[dayName] ?? Array(LESSONS_PER_DAY).fill('');
+        if (JSON.stringify(beforeDay) !== JSON.stringify(currentSlots)) {
+          daySummaries.push(`${dayName} (${dayLessonsCount} ур.)`);
         }
       }
 
       if (updatedDaysCount > 0) {
         appliedLogs.push(
-          `Расписание обновлено: дней — ${updatedDaysCount}, заполнено уроков — ${totalFilledLessons}.`
+          daySummaries.length > 0
+            ? `Расписание обновлено: ${daySummaries.join(', ')}.`
+            : `Расписание недели проверено (${updatedDaysCount} дн.).`
         );
       }
     }
@@ -1937,9 +2027,10 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
       );
     }
     if (scheduleChanged) {
-      if (saturdayChangedToTrue) {
-        window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, 'true');
-      }
+      window.localStorage.setItem(
+        SATURDAY_ENABLED_STORAGE_KEY,
+        String(saturdayEnabled)
+      );
       window.localStorage.setItem(
         SCHEDULE_STORAGE_KEY,
         JSON.stringify(scheduleObj)
@@ -1954,7 +2045,12 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
     notifyDataUpdated();
   }
 
-  return appliedLogs;
+  return {
+    appliedLogs,
+    scheduleChanged,
+    scheduleMap: scheduleObj,
+    saturdayEnabled,
+  };
 }
 
 function rescueReplyFromMalformedJson(raw: string): string | null {
@@ -1996,7 +2092,7 @@ function rescueReplyFromMalformedJson(raw: string): string | null {
   return out.trim() || null;
 }
 
-function rescueActionsFromMalformedJson(raw: string): ExtendedAiAction[] {
+function rescueActionsFromMalformedJson(raw: string): AiAction[] {
   const actionsIdx = raw.indexOf('"actions"');
   if (actionsIdx === -1) return [];
   const arrStart = raw.indexOf('[', actionsIdx);
@@ -2029,7 +2125,7 @@ function rescueActionsFromMalformedJson(raw: string): ExtendedAiAction[] {
         const slice = raw.slice(arrStart, i + 1);
         try {
           const parsed = JSON.parse(slice);
-          return Array.isArray(parsed) ? (parsed as ExtendedAiAction[]) : [];
+          return Array.isArray(parsed) ? (parsed as AiAction[]) : [];
         } catch {
           return [];
         }
@@ -2043,7 +2139,7 @@ function rescueActionsFromMalformedJson(raw: string): ExtendedAiAction[] {
 function extractJsonBlock(text: string): {
   reply: string;
   title: string;
-  actions: ExtendedAiAction[];
+  actions: AiAction[];
   quiz: AiQuizPayload | null;
 } {
   const trimmed = safeStr(text).trim();
@@ -2064,7 +2160,7 @@ function extractJsonBlock(text: string): {
       const parsedReply = unescapeEscapedNewlines(safeStr(parsed.reply)).trim();
       const parsedTitle = sanitizeChatTitle(parsed.title);
       const actions = Array.isArray(parsed.actions)
-        ? (parsed.actions as ExtendedAiAction[])
+        ? (parsed.actions as AiAction[])
         : [];
       const quiz = sanitizeQuiz(parsed.quiz);
       if (parsedReply || quiz || actions.length > 0 || parsedTitle) {
@@ -2183,9 +2279,10 @@ function buildSystemInstruction(memorySummary = ''): string {
     'ВСЕГДА опирайся на средний балл ученика (текущий СБ, желаемый СБ, разницу к цели и баллы по предметам/четвертям): учитывай их при расстановке приоритетов, разборе слабых тем, составлении планов подтягивания и комментариях к успехам/просадкам.',
     'Ты помнишь контекст этой беседы и все тесты, которые уже создавались в этом чате (вопросы, варианты, верные ответы и пояснения). Если ученик спрашивает, почему в тесте неправильно, просит разобрать конкретный вопрос или повторить тест — опирайся прямо на этот тест из истории.',
     'Ты видишь предметы, четверти, цели, оценки, расписание, карточки и домашку ученика.',
-    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять расписание уроков по фото или тексту (полностью на день или неделю), создавать карточки для запоминания через функцию/action "add_flashcards", записывать ДЗ и напоминалки через "add_homework", делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять и ИЗМЕНЯТЬ расписание уроков по фото или тексту (точечно заменять один урок, менять местами/переносить уроки, обновлять день или всю неделю), создавать карточки для запоминания через функцию/action "add_flashcards", записывать ДЗ и напоминалки через "add_homework", делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'ИЗМЕНЕНИЕ И ПЕРЕЗАПИСЬ РАСПИСАНИЯ: В контексте уже есть текущее расписание ученика. Если ученик просит поменять/заменить/перенести урок (например: «в среду 3-й урок теперь физика», «поменяй местами 2-й и 4-й урок в понедельник», «убери 6-й урок в пятницу», «перенеси историю с вторника на четверг»), посмотри текущее расписание, выполни нужное изменение через "set_schedule_lesson" или "set_schedule_day" (с "clearExisting": true для замены дня или "clearExisting": false для частичного обновления слотов) и в "reply" явно напиши, что именно изменилось.',
     'ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ДЛЯ КАРТОЧЕК И НАПОМИНАЛОК: Если ученик просит «сделай карточки», «создай карточки», «добавь карточки» — ты ОБЯЗАН передать экшен {"type":"add_flashcards","subjectName":"...","cards":[{"front":"...","back":"..."}]} в массиве "actions", чтобы карточки реально записались в приложение! Если ученик просит «напомни», «сделай напоминалку», «запиши ДЗ» — ОБЯЗАТЕЛЬНО передай экшен {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low"} (и при необходимости "dueDate":"YYYY-MM-DD"). Никогда не притворяйся, что создал карточки или напоминалку, если не добавил соответствующий объект в "actions"!',
-    'Если ученик прикрепил фото расписания (или нескольких дней/страниц): аккуратно распознай дни недели, номера уроков (1..8) и названия предметов, сопоставь их со списком предметов ученика (если предмет похож — используй точное название из списка предметов ученика) и заполни расписание через "set_schedule_week" или "set_schedule_day". Пустые слоты обозначай пустой строкой "". Если в расписании есть уроки в субботу — укажи "Суббота".',
+    'Если ученик прикрепил фото расписания (или нескольких дней/страниц): аккуратно распознай дни недели, номера уроков (1..8) и названия предметов, сопоставь их со списком предметов ученика (если предмет похож — используй точное название из списка предметов ученика) и заполни/обнови расписание через "set_schedule_week" или "set_schedule_day". Пустые слоты обозначай пустой строкой "". Если в расписании есть уроки в субботу — укажи "Суббота".',
     'Если ученик прикрепил фото параграфа, конспекта или задания (не расписания): аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото — например, сделай карточки через "add_flashcards").',
     'ФОРМАТИРОВАНИЕ И ЦВЕТА В "reply" (используй богатое оформление и разные цвета, чтобы ответ был живым и читаемым):',
     '- Заголовки разделов: "## Заголовок" (изумрудно-зелёный) и "### Подзаголовок" (чистый белый).',
@@ -2533,7 +2630,13 @@ export async function sendAiMessage(
   }
 
   const { reply, title, actions, quiz } = extractJsonBlock(rawText);
-  const appliedLogs = applyAiActions(actions);
+  const { appliedLogs, scheduleChanged, scheduleMap, saturdayEnabled } =
+    applyAiActions(actions);
+
+  if (scheduleChanged) {
+    await syncScheduleToSupabase(scheduleMap, saturdayEnabled);
+  }
+
   return {
     reply,
     title: title || undefined,

@@ -1,3 +1,4 @@
+
 import type { LucideIcon } from 'lucide-react';
 
 interface PlaceholderProps {
@@ -20,11 +21,11 @@ export default function Placeholder({
         <p className="mb-6 text-sm text-slate-400 sm:mb-8">{description}</p>
       </div>
 
-      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-800/20 px-4 py-14 text-center sm:py-20">
-        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-800 sm:h-16 sm:w-16">
-          <Icon className="h-6 w-6 text-slate-600 sm:h-7 sm:w-7" />
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-slate-900/75 px-4 py-14 text-center sm:py-20">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-700 bg-[#050811] sm:h-16 sm:w-16">
+          <Icon className="h-6 w-6 text-slate-400 sm:h-7 sm:w-7" />
         </div>
-        <p className="text-sm text-slate-500">Этот раздел скоро появится</p>
+        <p className="text-sm font-medium text-slate-300">Этот раздел скоро появится</p>
       </div>
     </div>
   );

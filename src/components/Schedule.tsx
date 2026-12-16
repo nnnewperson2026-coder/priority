@@ -333,7 +333,7 @@ export default function Schedule() {
 
   return (
     <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3 pl-14 sm:pl-16 md:pl-0">
+      <header className="flex flex-wrap items-center justify-between gap-3 pl-12 sm:pl-14 md:pl-0">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 sm:h-11 sm:w-11">
             <svg
@@ -388,7 +388,7 @@ export default function Schedule() {
               setCurrentDayIndex(todayIndex);
               closeSelector();
             }}
-            className="min-h-[36px] cursor-pointer rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+            className="min-h-[38px] cursor-pointer rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
           >
             Сегодня ({dayCodes[todayIndex]})
           </button>
@@ -441,7 +441,7 @@ export default function Schedule() {
                     setCurrentDayIndex(index);
                     closeSelector();
                   }}
-                  className={`flex min-w-0 flex-col items-center justify-center rounded-xl px-0.5 py-2 transition-colors cursor-pointer sm:px-1 ${
+                  className={`flex min-h-[44px] min-w-0 flex-col items-center justify-center rounded-xl px-0.5 py-1.5 transition-colors cursor-pointer sm:px-1 sm:py-2 ${
                     isSelected
                       ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
                       : 'border border-transparent text-slate-400 hover:bg-slate-800/80 hover:text-slate-200'
@@ -454,7 +454,7 @@ export default function Schedule() {
                     )}
                   </span>
                   <span className="mt-0.5 h-3.5 truncate font-mono text-[10px] text-slate-500 sm:text-[11px]">
-                    {count > 0 ? `${count} ур.` : ''}
+                    {count > 0 ? `${count}` : ''}
                   </span>
                 </button>
               );
@@ -465,7 +465,7 @@ export default function Schedule() {
             type="button"
             onClick={toggleSaturday}
             title={saturdayEnabled ? 'Убрать субботу' : 'Добавить субботу'}
-            className={`flex shrink-0 flex-col items-center justify-center rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer sm:px-3 ${
+            className={`flex min-h-[44px] shrink-0 flex-col items-center justify-center rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer sm:px-3 ${
               saturdayEnabled
                 ? 'border-slate-700 bg-slate-800/70 text-slate-300 hover:border-rose-500/40 hover:text-rose-300'
                 : 'border-dashed border-slate-700/90 bg-slate-950/50 text-slate-400 hover:border-emerald-500/45 hover:text-emerald-300'
@@ -499,7 +499,7 @@ export default function Schedule() {
               <button
                 type="button"
                 onClick={clearCurrentDay}
-                className="min-h-[34px] cursor-pointer px-1.5 text-xs text-slate-500 transition-colors hover:text-rose-400"
+                className="min-h-[36px] cursor-pointer px-1.5 text-xs text-slate-500 transition-colors hover:text-rose-400"
               >
                 Очистить день
               </button>
@@ -559,7 +559,7 @@ export default function Schedule() {
                       type="button"
                       aria-label={`Очистить урок ${index + 1}`}
                       onClick={() => selectSubject('', index)}
-                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                      className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -571,7 +571,6 @@ export default function Schedule() {
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                       <input
-                        autoFocus
                         type="search"
                         value={searchQuery}
                         onChange={(event) => setSearchQuery(event.target.value)}
@@ -589,7 +588,7 @@ export default function Schedule() {
                             type="button"
                             key={subject}
                             onClick={() => selectSubject(subject, index)}
-                            className="min-h-[40px] w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
+                            className="min-h-[42px] w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
                           >
                             {subject}
                           </button>
@@ -603,7 +602,7 @@ export default function Schedule() {
                     <button
                       type="button"
                       onClick={() => selectSubject('', index)}
-                      className="mt-2 min-h-[38px] w-full cursor-pointer rounded-lg border border-slate-800 px-3 py-2 text-left text-xs text-slate-500 transition-colors hover:border-rose-500/30 hover:text-rose-400"
+                      className="mt-2 min-h-[40px] w-full cursor-pointer rounded-lg border border-slate-800 px-3 py-2 text-left text-xs text-slate-500 transition-colors hover:border-rose-500/30 hover:text-rose-400"
                     >
                       Оставить урок пустым
                     </button>
