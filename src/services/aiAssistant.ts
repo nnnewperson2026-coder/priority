@@ -76,6 +76,12 @@ const CHAT_SESSIONS_STORAGE_PREFIX = 'priority_ai_sessions_v1_';
 const PENDING_CHAT_SYNC_PREFIX = 'priority_ai_pending_sync_v1_';
 const AI_CHATS_TABLE = 'ai_chat_sessions';
 const FLASHCARDS_TABLE = 'flashcards';
+const HOMEWORK_TABLE = 'homework';
+const PENDING_HOMEWORK_SYNC_PREFIX = 'priority_hw_pending_sync_v1_';
+const PENDING_FLASHCARD_SYNC_PREFIX = 'priority_fc_pending_sync_v1_';
+const DELETED_HOMEWORK_IDS_PREFIX = 'priority_hw_deleted_ids_v1_';
+const DELETED_FLASHCARD_IDS_PREFIX = 'priority_fc_deleted_ids_v1_';
+
 const DATA_SYNC_EVENT = 'priority:data-updated';
 const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
 
@@ -121,8 +127,13 @@ function isProviderId(val: unknown): val is AiProviderId {
   return val === 'cloudflare' || val === 'cohere' || val === 'gemini';
 }
 
-const HOMEWORK_TABLE = 'homework';
-const PENDING_HOMEWORK_SYNC_PREFIX = 'priority_hw_pending_sync_v1_';
+function notifyDataUpdated(): void {
+  try {
+    window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+  } catch {
+    // ignore
+  }
+}
 
 function resolveCurrentUserId(explicitUserId?: string | null): string | null {
   if (explicitUserId && explicitUserId.trim()) return explicitUserId.trim();
@@ -140,13 +151,33 @@ function resolveCurrentUserId(explicitUserId?: string | null): string | null {
   return null;
 }
 
-function getPendingHomeworkSyncKey(userId?: string | null): string {
-  return `${PENDING_HOMEWORK_SYNC_PREFIX}${userId || 'guest'}`;
+export async function resolveSupabaseUserId(
+  fallbackUserId?: string | null
+): Promise<string | null> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      if (!error && data.user?.id) {
+        return data.user.id;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (!error && data.session?.user?.id) {
+        return data.session.user.id;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return fallbackUserId?.trim() || resolveCurrentUserId(null);
 }
 
-function loadPendingHomeworkIds(userId?: string | null): Set<string> {
+function readIdSet(key: string): Set<string> {
   try {
-    const raw = window.localStorage.getItem(getPendingHomeworkSyncKey(userId));
+    const raw = window.localStorage.getItem(key);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     return new Set(
@@ -159,12 +190,8 @@ function loadPendingHomeworkIds(userId?: string | null): Set<string> {
   }
 }
 
-function savePendingHomeworkIds(
-  userId: string | null | undefined,
-  ids: Set<string>
-): void {
+function writeIdSet(key: string, ids: Set<string>): void {
   try {
-    const key = getPendingHomeworkSyncKey(userId);
     if (ids.size === 0) {
       window.localStorage.removeItem(key);
       return;
@@ -175,108 +202,23 @@ function savePendingHomeworkIds(
   }
 }
 
-export async function upsertHomeworkToSupabase(
-  item: HomeworkItem,
-  explicitUserId?: string | null
-): Promise<boolean> {
-  if (!supabase || !item.id) return false;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
-  if (!uid) return false;
-
-  const pending = loadPendingHomeworkIds(uid);
-
-  try {
-    const { error } = await supabase.from(HOMEWORK_TABLE).upsert(
-      {
-        id: item.id,
-        user_id: uid,
-        subject_name: item.subjectName,
-        task: item.task,
-        due_date: item.dueDate,
-        priority: item.priority,
-        reason: item.reason ?? null,
-        completed: Boolean(item.completed),
-        created_at: new Date(item.createdAt || Date.now()).toISOString(),
-      },
-      { onConflict: 'id' }
-    );
-
-    if (error) {
-      pending.add(item.id);
-      savePendingHomeworkIds(uid, pending);
-      return false;
-    }
-
-    pending.delete(item.id);
-    savePendingHomeworkIds(uid, pending);
-    return true;
-  } catch {
-    pending.add(item.id);
-    savePendingHomeworkIds(uid, pending);
-    return false;
-  }
+function getPendingHomeworkSyncKey(userId?: string | null): string {
+  return `${PENDING_HOMEWORK_SYNC_PREFIX}${userId || 'guest'}`;
 }
 
-export async function deleteHomeworkFromSupabase(
-  homeworkId: string,
-  explicitUserId?: string | null
-): Promise<boolean> {
-  if (!homeworkId) return false;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
-  if (!uid) {
-    const pending = loadPendingHomeworkIds(null);
-    pending.delete(homeworkId);
-    savePendingHomeworkIds(null, pending);
-    return false;
-  }
-
-  const pending = loadPendingHomeworkIds(uid);
-  pending.delete(homeworkId);
-  savePendingHomeworkIds(uid, pending);
-
-  if (!supabase) return false;
-
-  try {
-    const { error } = await supabase
-      .from(HOMEWORK_TABLE)
-      .delete()
-      .eq('id', homeworkId)
-      .eq('user_id', uid);
-    return !error;
-  } catch {
-    return false;
-  }
+function getPendingFlashcardSyncKey(userId?: string | null): string {
+  return `${PENDING_FLASHCARD_SYNC_PREFIX}${userId || 'guest'}`;
 }
 
-export async function syncHomeworkWithSupabase(
-  localItems: readonly HomeworkItem[] = loadHomeworkFromStorage(),
-  explicitUserId?: string | null
-): Promise<HomeworkItem[]> {
-  const normalizedLocal = [...localItems].sort(
-    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
-  );
+function getDeletedHomeworkIdsKey(userId?: string | null): string {
+  return `${DELETED_HOMEWORK_IDS_PREFIX}${userId || 'guest'}`;
+}
 
-  if (!supabase) return normalizedLocal;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
-  if (!uid) return normalizedLocal;
+function getDeletedFlashcardIdsKey(userId?: string | null): string {
+  return `${DELETED_FLASHCARD_IDS_PREFIX}${userId || 'guest'}`;
+}
 
-  try {
-    const { data, error } = await supabase
-      .from(HOMEWORK_TABLE)
-      .select(
-        'id, subject_name, task, due_date, priority, reason, completed, created_at'
-      )
-      .eq('user_id', uid)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      return normalizedLocal;
-    }
-
-    function mapRemoteHomeworkRow(row: unknown): HomeworkItem | null {
+function mapRemoteHomeworkRow(row: unknown): HomeworkItem | null {
   if (!row || typeof row !== 'object') return null;
   const r = row as Record<string, unknown>;
   const id = safeStr(r.id).trim();
@@ -304,26 +246,175 @@ export async function syncHomeworkWithSupabase(
   return item;
 }
 
-const rawRows: unknown[] = Array.isArray(data) ? data : [];
-    const remoteItems: HomeworkItem[] = rawRows
+export async function upsertHomeworkToSupabase(
+  item: HomeworkItem,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!item.id) return false;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+  if (!uid) {
+    const guestPending = readIdSet(getPendingHomeworkSyncKey(null));
+    guestPending.add(item.id);
+    writeIdSet(getPendingHomeworkSyncKey(null), guestPending);
+    return false;
+  }
+
+  const deletedKey = getDeletedHomeworkIdsKey(uid);
+  const deleted = readIdSet(deletedKey);
+  deleted.delete(item.id);
+  writeIdSet(deletedKey, deleted);
+
+  const pendingKey = getPendingHomeworkSyncKey(uid);
+  const pending = readIdSet(pendingKey);
+
+  if (!supabase) {
+    pending.add(item.id);
+    writeIdSet(pendingKey, pending);
+    return false;
+  }
+
+  try {
+    const { error } = await supabase.from(HOMEWORK_TABLE).upsert(
+      {
+        id: item.id,
+        user_id: uid,
+        subject_name: item.subjectName,
+        task: item.task,
+        due_date: item.dueDate,
+        priority: item.priority,
+        reason: item.reason ?? null,
+        completed: Boolean(item.completed),
+        created_at: new Date(item.createdAt || Date.now()).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      pending.add(item.id);
+      writeIdSet(pendingKey, pending);
+      return false;
+    }
+
+    pending.delete(item.id);
+    writeIdSet(pendingKey, pending);
+    return true;
+  } catch {
+    pending.add(item.id);
+    writeIdSet(pendingKey, pending);
+    return false;
+  }
+}
+
+export async function deleteHomeworkFromSupabase(
+  homeworkId: string,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!homeworkId) return false;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+
+  const targetKey = uid || 'guest';
+  const deletedKey = getDeletedHomeworkIdsKey(targetKey);
+  const deleted = readIdSet(deletedKey);
+  deleted.add(homeworkId);
+  writeIdSet(deletedKey, deleted);
+
+  const pendingKey = getPendingHomeworkSyncKey(targetKey);
+  const pending = readIdSet(pendingKey);
+  pending.delete(homeworkId);
+  writeIdSet(pendingKey, pending);
+
+  if (!supabase || !uid) return false;
+
+  try {
+    const { error } = await supabase
+      .from(HOMEWORK_TABLE)
+      .delete()
+      .eq('id', homeworkId)
+      .eq('user_id', uid);
+
+    if (!error) {
+      deleted.delete(homeworkId);
+      writeIdSet(deletedKey, deleted);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncHomeworkWithSupabase(
+  localItems: readonly HomeworkItem[] = loadHomeworkFromStorage(),
+  explicitUserId?: string | null
+): Promise<HomeworkItem[]> {
+  const normalizedLocal = [...localItems].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
+
+  if (!supabase) return normalizedLocal;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+  if (!uid) return normalizedLocal;
+
+  const deletedKey = getDeletedHomeworkIdsKey(uid);
+  const deletedIds = readIdSet(deletedKey);
+  const guestDeleted = readIdSet(getDeletedHomeworkIdsKey(null));
+  for (const id of guestDeleted) {
+    deletedIds.add(id);
+    guestDeleted.delete(id);
+  }
+  writeIdSet(getDeletedHomeworkIdsKey(null), guestDeleted);
+
+  for (const delId of Array.from(deletedIds)) {
+    const { error } = await supabase
+      .from(HOMEWORK_TABLE)
+      .delete()
+      .eq('id', delId)
+      .eq('user_id', uid);
+    if (!error) {
+      deletedIds.delete(delId);
+    }
+  }
+  writeIdSet(deletedKey, deletedIds);
+
+  const pendingKey = getPendingHomeworkSyncKey(uid);
+  const pendingIds = readIdSet(pendingKey);
+  const guestPending = readIdSet(getPendingHomeworkSyncKey(null));
+  for (const id of guestPending) {
+    if (!deletedIds.has(id)) {
+      pendingIds.add(id);
+    }
+    guestPending.delete(id);
+  }
+  writeIdSet(getPendingHomeworkSyncKey(null), guestPending);
+
+  try {
+    const { data, error } = await supabase
+      .from(HOMEWORK_TABLE)
+      .select(
+        'id, subject_name, task, due_date, priority, reason, completed, created_at'
+      )
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return normalizedLocal.filter((x) => !deletedIds.has(x.id));
+    }
+
+    const remoteItems: HomeworkItem[] = (Array.isArray(data) ? data : [])
       .map(mapRemoteHomeworkRow)
-      .filter((x): x is HomeworkItem => x !== null);
+      .filter((x): x is HomeworkItem => x !== null && !deletedIds.has(x.id));
 
-    const pending = loadPendingHomeworkIds(uid);
     const mergedMap = new Map<string, HomeworkItem>();
-
     for (const rem of remoteItems) {
       mergedMap.set(rem.id, rem);
     }
 
     for (const loc of normalizedLocal) {
-      const rem = mergedMap.get(loc.id);
-      if (!rem) {
+      if (deletedIds.has(loc.id)) continue;
+      if (!mergedMap.has(loc.id)) {
         mergedMap.set(loc.id, loc);
-      } else if (
-        pending.has(loc.id) ||
-        (loc.createdAt || 0) >= (rem.createdAt || 0)
-      ) {
+        void upsertHomeworkToSupabase(loc, uid);
+      } else if (pendingIds.has(loc.id)) {
         mergedMap.set(loc.id, loc);
       }
     }
@@ -340,22 +431,14 @@ const rawRows: unknown[] = Array.isArray(data) ? data : [];
     }
 
     for (const item of merged) {
-      const rem = remoteItems.find((x) => x.id === item.id);
-      if (
-        pending.has(item.id) ||
-        !rem ||
-        rem.completed !== item.completed ||
-        rem.task !== item.task ||
-        rem.dueDate !== item.dueDate ||
-        rem.priority !== item.priority
-      ) {
+      if (pendingIds.has(item.id)) {
         void upsertHomeworkToSupabase(item, uid);
       }
     }
 
     return merged;
   } catch {
-    return normalizedLocal;
+    return normalizedLocal.filter((x) => !deletedIds.has(x.id));
   }
 }
 
@@ -414,30 +497,6 @@ function normalizePriority(raw?: unknown): HomeworkPriority {
   return 'medium';
 }
 
-function notifyDataUpdated(): void {
-  try {
-    window.dispatchEvent(new Event(DATA_SYNC_EVENT));
-  } catch {
-    // ignore
-  }
-}
-
-function resolveFlashcardUserId(explicitUserId?: string | null): string | null {
-  if (explicitUserId && explicitUserId.trim()) return explicitUserId.trim();
-  try {
-    const raw = window.localStorage.getItem('priority_active_user_v1');
-    if (raw) {
-      const parsed = JSON.parse(raw) as { id?: unknown };
-      if (typeof parsed.id === 'string' && parsed.id.trim()) {
-        return parsed.id.trim();
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
 export function loadFlashcardsFromStorage(): FlashcardItem[] {
   try {
     const raw = window.localStorage.getItem(FLASHCARDS_STORAGE_KEY);
@@ -461,10 +520,28 @@ export async function upsertFlashcardToSupabase(
   card: FlashcardItem,
   explicitUserId?: string | null
 ): Promise<boolean> {
-  if (!supabase) return false;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
-  if (!uid) return false;
+  if (!card.id) return false;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+  if (!uid) {
+    const guestPending = readIdSet(getPendingFlashcardSyncKey(null));
+    guestPending.add(card.id);
+    writeIdSet(getPendingFlashcardSyncKey(null), guestPending);
+    return false;
+  }
+
+  const deletedKey = getDeletedFlashcardIdsKey(uid);
+  const deleted = readIdSet(deletedKey);
+  deleted.delete(card.id);
+  writeIdSet(deletedKey, deleted);
+
+  const pendingKey = getPendingFlashcardSyncKey(uid);
+  const pending = readIdSet(pendingKey);
+
+  if (!supabase) {
+    pending.add(card.id);
+    writeIdSet(pendingKey, pending);
+    return false;
+  }
 
   try {
     const { error } = await supabase.from(FLASHCARDS_TABLE).upsert(
@@ -480,8 +557,19 @@ export async function upsertFlashcardToSupabase(
       },
       { onConflict: 'id' }
     );
-    return !error;
+
+    if (error) {
+      pending.add(card.id);
+      writeIdSet(pendingKey, pending);
+      return false;
+    }
+
+    pending.delete(card.id);
+    writeIdSet(pendingKey, pending);
+    return true;
   } catch {
+    pending.add(card.id);
+    writeIdSet(pendingKey, pending);
     return false;
   }
 }
@@ -490,10 +578,21 @@ export async function deleteFlashcardFromSupabase(
   cardId: string,
   explicitUserId?: string | null
 ): Promise<boolean> {
-  if (!supabase || !cardId) return false;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
-  if (!uid) return false;
+  if (!cardId) return false;
+  const uid = await resolveSupabaseUserId(explicitUserId);
+
+  const targetKey = uid || 'guest';
+  const deletedKey = getDeletedFlashcardIdsKey(targetKey);
+  const deleted = readIdSet(deletedKey);
+  deleted.add(cardId);
+  writeIdSet(deletedKey, deleted);
+
+  const pendingKey = getPendingFlashcardSyncKey(targetKey);
+  const pending = readIdSet(pendingKey);
+  pending.delete(cardId);
+  writeIdSet(pendingKey, pending);
+
+  if (!supabase || !uid) return false;
 
   try {
     const { error } = await supabase
@@ -501,14 +600,20 @@ export async function deleteFlashcardFromSupabase(
       .delete()
       .eq('id', cardId)
       .eq('user_id', uid);
-    return !error;
+
+    if (!error) {
+      deleted.delete(cardId);
+      writeIdSet(deletedKey, deleted);
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 export async function syncFlashcardsWithSupabase(
-  localCards: readonly FlashcardItem[],
+  localCards: readonly FlashcardItem[] = loadFlashcardsFromStorage(),
   explicitUserId?: string | null
 ): Promise<FlashcardItem[]> {
   const normalizedLocal = [...localCards].sort(
@@ -516,9 +621,40 @@ export async function syncFlashcardsWithSupabase(
   );
 
   if (!supabase) return normalizedLocal;
-  const uid =
-    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
+  const uid = await resolveSupabaseUserId(explicitUserId);
   if (!uid) return normalizedLocal;
+
+  const deletedKey = getDeletedFlashcardIdsKey(uid);
+  const deletedIds = readIdSet(deletedKey);
+  const guestDeleted = readIdSet(getDeletedFlashcardIdsKey(null));
+  for (const id of guestDeleted) {
+    deletedIds.add(id);
+    guestDeleted.delete(id);
+  }
+  writeIdSet(getDeletedFlashcardIdsKey(null), guestDeleted);
+
+  for (const delId of Array.from(deletedIds)) {
+    const { error } = await supabase
+      .from(FLASHCARDS_TABLE)
+      .delete()
+      .eq('id', delId)
+      .eq('user_id', uid);
+    if (!error) {
+      deletedIds.delete(delId);
+    }
+  }
+  writeIdSet(deletedKey, deletedIds);
+
+  const pendingKey = getPendingFlashcardSyncKey(uid);
+  const pendingIds = readIdSet(pendingKey);
+  const guestPending = readIdSet(getPendingFlashcardSyncKey(null));
+  for (const id of guestPending) {
+    if (!deletedIds.has(id)) {
+      pendingIds.add(id);
+    }
+    guestPending.delete(id);
+  }
+  writeIdSet(getPendingFlashcardSyncKey(null), guestPending);
 
   try {
     const { data, error } = await supabase
@@ -530,7 +666,7 @@ export async function syncFlashcardsWithSupabase(
       .order('created_at', { ascending: false });
 
     if (error) {
-      return normalizedLocal;
+      return normalizedLocal.filter((c) => !deletedIds.has(c.id));
     }
 
     const remoteCards: FlashcardItem[] = (Array.isArray(data) ? data : [])
@@ -539,7 +675,7 @@ export async function syncFlashcardsWithSupabase(
         const id = safeStr(r.id).trim();
         const front = safeStr(r.front).trim();
         const back = safeStr(r.back).trim();
-        if (!id || !front || !back) return null;
+        if (!id || !front || !back || deletedIds.has(id)) return null;
         const parsedTime =
           typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
         return {
@@ -560,11 +696,11 @@ export async function syncFlashcardsWithSupabase(
       mergedMap.set(rem.id, rem);
     }
     for (const loc of normalizedLocal) {
-      const rem = mergedMap.get(loc.id);
-      if (!rem) {
+      if (deletedIds.has(loc.id)) continue;
+      if (!mergedMap.has(loc.id)) {
         mergedMap.set(loc.id, loc);
         void upsertFlashcardToSupabase(loc, uid);
-      } else if ((loc.createdAt || 0) >= (rem.createdAt || 0)) {
+      } else if (pendingIds.has(loc.id)) {
         mergedMap.set(loc.id, loc);
       }
     }
@@ -578,13 +714,20 @@ export async function syncFlashcardsWithSupabase(
         FLASHCARDS_STORAGE_KEY,
         JSON.stringify(merged)
       );
+      notifyDataUpdated();
     } catch {
       // ignore
     }
 
+    for (const card of merged) {
+      if (pendingIds.has(card.id)) {
+        void upsertFlashcardToSupabase(card, uid);
+      }
+    }
+
     return merged;
   } catch {
-    return normalizedLocal;
+    return normalizedLocal.filter((c) => !deletedIds.has(c.id));
   }
 }
 
@@ -594,10 +737,6 @@ export function saveFlashcardsToStorage(cards: readonly FlashcardItem[]): void {
     notifyDataUpdated();
   } catch {
     // ignore
-  }
-  const uid = resolveFlashcardUserId();
-  for (const card of cards) {
-    void upsertFlashcardToSupabase(card, uid);
   }
 }
 
@@ -626,6 +765,9 @@ export function addFlashcardsBatch(
 
   const merged = [...created, ...existing];
   saveFlashcardsToStorage(merged);
+  for (const card of created) {
+    void upsertFlashcardToSupabase(card);
+  }
   return created;
 }
 
@@ -754,34 +896,14 @@ function getPendingSyncKey(userId?: string | null): string {
 }
 
 function loadPendingSyncIds(userId?: string | null): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(getPendingSyncKey(userId));
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return new Set(
-      Array.isArray(parsed)
-        ? parsed.filter((x): x is string => typeof x === 'string' && Boolean(x))
-        : []
-    );
-  } catch {
-    return new Set();
-  }
+  return readIdSet(getPendingSyncKey(userId));
 }
 
 function savePendingSyncIds(
   userId: string | null | undefined,
   ids: Set<string>
 ): void {
-  try {
-    const key = getPendingSyncKey(userId);
-    if (ids.size === 0) {
-      window.localStorage.removeItem(key);
-      return;
-    }
-    window.localStorage.setItem(key, JSON.stringify(Array.from(ids)));
-  } catch {
-    // ignore
-  }
+  writeIdSet(getPendingSyncKey(userId), ids);
 }
 
 export function compactMessagesForStorage(
@@ -954,37 +1076,22 @@ export function saveLocalAiChatSessions(
   }
 }
 
-export async function resolveSupabaseUserId(
-  fallbackUserId?: string | null
-): Promise<string | null> {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase.auth.getUser();
-      if (!error && data.user?.id) {
-        return data.user.id;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return fallbackUserId || null;
-}
-
 export async function upsertAiChatSessionToSupabase(
   userId: string | null | undefined,
   session: AiChatSession
 ): Promise<boolean> {
   const compact = compactSessionForStorage(session);
   if (!isPersistableChatSession(compact)) return false;
-  if (!supabase || !userId || !compact.id) return false;
+  const uid = await resolveSupabaseUserId(userId);
+  if (!supabase || !uid || !compact.id) return false;
 
-  const pending = loadPendingSyncIds(userId);
+  const pending = loadPendingSyncIds(uid);
 
   try {
     const { error } = await supabase.from(AI_CHATS_TABLE).upsert(
       {
         id: compact.id,
-        user_id: userId,
+        user_id: uid,
         title: compact.title,
         provider: compact.provider,
         messages: compact.messages,
@@ -995,16 +1102,16 @@ export async function upsertAiChatSessionToSupabase(
 
     if (error) {
       pending.add(compact.id);
-      savePendingSyncIds(userId, pending);
+      savePendingSyncIds(uid, pending);
       return false;
     }
 
     pending.delete(compact.id);
-    savePendingSyncIds(userId, pending);
+    savePendingSyncIds(uid, pending);
     return true;
   } catch {
     pending.add(compact.id);
-    savePendingSyncIds(userId, pending);
+    savePendingSyncIds(uid, pending);
     return false;
   }
 }
@@ -1013,11 +1120,13 @@ export async function deleteAiChatSessionFromSupabase(
   userId: string | null | undefined,
   sessionId: string
 ): Promise<boolean> {
-  if (!userId || !sessionId) return false;
+  if (!sessionId) return false;
+  const uid = await resolveSupabaseUserId(userId);
+  if (!uid) return false;
 
-  const pending = loadPendingSyncIds(userId);
+  const pending = loadPendingSyncIds(uid);
   pending.delete(sessionId);
-  savePendingSyncIds(userId, pending);
+  savePendingSyncIds(uid, pending);
 
   if (!supabase) return false;
 
@@ -1026,7 +1135,7 @@ export async function deleteAiChatSessionFromSupabase(
       .from(AI_CHATS_TABLE)
       .delete()
       .eq('id', sessionId)
-      .eq('user_id', userId);
+      .eq('user_id', uid);
 
     return !error;
   } catch {
@@ -1038,14 +1147,15 @@ export async function syncAiChatSessions(
   userId: string | null | undefined,
   localSessions: readonly AiChatSession[]
 ): Promise<AiChatSession[]> {
+  const uid = await resolveSupabaseUserId(userId);
   const normalizedLocal = [...localSessions]
     .map(compactSessionForStorage)
     .filter(isPersistableChatSession)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  saveLocalAiChatSessions(userId, normalizedLocal);
+  saveLocalAiChatSessions(uid, normalizedLocal);
 
-  if (!supabase || !userId) {
+  if (!supabase || !uid) {
     return normalizedLocal;
   }
 
@@ -1053,7 +1163,7 @@ export async function syncAiChatSessions(
     const { data, error } = await supabase
       .from(AI_CHATS_TABLE)
       .select('id, title, provider, messages, updated_at')
-      .eq('user_id', userId)
+      .eq('user_id', uid)
       .order('updated_at', { ascending: false });
 
     if (error) {
@@ -1081,7 +1191,7 @@ export async function syncAiChatSessions(
       })
       .filter((x): x is AiChatSession => Boolean(x));
 
-    const pending = loadPendingSyncIds(userId);
+    const pending = loadPendingSyncIds(uid);
     const mergedById = new Map<string, AiChatSession>();
 
     for (const rem of remoteSessions) {
@@ -1105,7 +1215,7 @@ export async function syncAiChatSessions(
     const merged = Array.from(mergedById.values()).sort(
       (a, b) => b.updatedAt - a.updatedAt
     );
-    saveLocalAiChatSessions(userId, merged);
+    saveLocalAiChatSessions(uid, merged);
 
     for (const item of merged) {
       const rem = remoteSessions.find((x) => x.id === item.id);
@@ -1116,7 +1226,7 @@ export async function syncAiChatSessions(
         item.messages.length > rem.messages.length;
 
       if (needsPush) {
-        void upsertAiChatSessionToSupabase(userId, item);
+        void upsertAiChatSessionToSupabase(uid, item);
       }
     }
 
@@ -1150,10 +1260,6 @@ export function saveHomeworkToStorage(items: HomeworkItem[]): void {
     notifyDataUpdated();
   } catch {
     // ignore
-  }
-  const uid = resolveCurrentUserId();
-  for (const item of items) {
-    void upsertHomeworkToSupabase(item, uid);
   }
 }
 
@@ -1565,6 +1671,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
   }
 
   let homeworkList = loadHomeworkFromStorage();
+  const addedHomeworkItems: HomeworkItem[] = [];
   let subjectsChanged = false;
   let gradesChanged = false;
   let homeworkChanged = false;
@@ -1659,6 +1766,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
       };
       if (item.task) {
         homeworkList = [item, ...homeworkList];
+        addedHomeworkItems.push(item);
         homeworkChanged = true;
         appliedLogs.push(
           `ДЗ / напоминание по «${matched.name}» записано на ${item.dueDate}: ${item.task}.`
@@ -1818,6 +1926,9 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         HOMEWORK_STORAGE_KEY,
         JSON.stringify(homeworkList)
       );
+      for (const hw of addedHomeworkItems) {
+        void upsertHomeworkToSupabase(hw);
+      }
     }
     if (subjectsChanged) {
       window.localStorage.setItem(
@@ -2088,7 +2199,6 @@ function buildSystemInstruction(memorySummary = ''): string {
     '- Код или шаблоны — в блоках ```...```.',
     'Не крась в красный или зелёный каждое слово подряд — выделяй цветом только смысловые акценты, чтобы глаз цеплялся за главное.',
     'Когда создаёшь интерактивный тест (quiz), НЕ пиши шаблонные фразы вроде «Тест готов, выбирай варианты ниже и жми проверить ответы». Вместо этого каждый раз пиши 1 короткую, живую и разную реплику под контекст темы (например, подкинь лёгкую подколку, настрой на проверку или отметь, на чём стоит поймать себя в вопросах). А также создавай тест на 10 вопросов',
-    
     'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
     '{"title":"Короткое название чата по смыслу (2-5 слов, без кавычек и точек)","reply":"ответ пользователю на русском","actions":[...]}',
     'Поле "title" придумывай сам по смыслу темы или запроса ученика (например: "Нейрогуморальная регуляция", "Расписание на пятницу", "Тест по алгебре", "Карточки по биологии"). Если это просто приветствие — можно дать "Новый разговор" или "Знакомство".',
@@ -2431,6 +2541,4 @@ export async function sendAiMessage(
     usedProvider: effectiveProvider,
     quiz,
   };
-
-  
 }

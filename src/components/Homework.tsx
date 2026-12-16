@@ -488,23 +488,24 @@ export default function Homework({ onNavigate }: HomeworkProps) {
   useEffect(() => {
     let active = true;
 
-    void resolveSupabaseUserId(initialUserId).then((resolvedUid) => {
+    const runSyncForUser = async (uidHint?: string | null) => {
+      const resolvedUid = await resolveSupabaseUserId(uidHint);
       if (!active) return;
       if (resolvedUid) setUserId(resolvedUid);
-      void syncHomeworkWithSupabase(readAllHomework(), resolvedUid).then(
-        (synced) => {
-          if (active) setItems(synced);
-        }
+      const synced = await syncHomeworkWithSupabase(
+        readAllHomework(),
+        resolvedUid
       );
-    });
+      if (active) setItems(synced);
+    };
+
+    void runSyncForUser(initialUserId);
 
     const authSub = supabase?.auth.onAuthStateChange((_event, session) => {
       const uid = session?.user?.id ?? readCachedUserId();
       if (!active) return;
       setUserId(uid);
-      void syncHomeworkWithSupabase(readAllHomework(), uid).then((synced) => {
-        if (active) setItems(synced);
-      });
+      void runSyncForUser(uid);
     });
 
     return () => {

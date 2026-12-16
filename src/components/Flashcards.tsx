@@ -259,26 +259,24 @@ export default function Flashcards() {
       setSelfCheckInput('');
     };
 
-    void resolveSupabaseUserId(initialUserId).then((resolvedUid) => {
+    const runSyncForUser = async (uidHint?: string | null) => {
+      const resolvedUid = await resolveSupabaseUserId(uidHint);
       if (!active) return;
       if (resolvedUid) setUserId(resolvedUid);
-      void syncFlashcardsWithSupabase(
+      const merged = await syncFlashcardsWithSupabase(
         loadFlashcardsFromStorage(),
         resolvedUid
-      ).then((merged) => {
-        if (active) setCards(merged);
-      });
-    });
+      );
+      if (active) setCards(merged);
+    };
+
+    void runSyncForUser(initialUserId);
 
     const authSub = supabase?.auth.onAuthStateChange((_event, session) => {
       const uid = session?.user?.id ?? readCachedUserId();
       if (!active) return;
       setUserId(uid);
-      void syncFlashcardsWithSupabase(loadFlashcardsFromStorage(), uid).then(
-        (merged) => {
-          if (active) setCards(merged);
-        }
-      );
+      void runSyncForUser(uid);
     });
 
     window.addEventListener('priority:data-updated', syncFromStorage);
