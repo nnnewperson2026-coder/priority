@@ -48,10 +48,21 @@ interface ScheduleWeekPatchAction {
   replaceWeek?: boolean;
 }
 
+interface AddFlashcardsBatchAction {
+  type: 'add_flashcards';
+  subjectName?: string;
+  cards: Array<{
+    front: string;
+    back: string;
+    subjectName?: string;
+  }>;
+}
+
 type ExtendedAiAction =
   | AiAction
   | ScheduleDayPatchAction
-  | ScheduleWeekPatchAction;
+  | ScheduleWeekPatchAction
+  | AddFlashcardsBatchAction;
 
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
@@ -59,10 +70,18 @@ const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
 const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 export const HOMEWORK_STORAGE_KEY = 'priority_homework_rb_v1';
 export const SELECTED_AI_PROVIDER_STORAGE_KEY = 'priority_ai_provider_v1';
+export const FLASHCARDS_STORAGE_KEY = 'priority_flashcards_rb_v1';
+
 const CHAT_SESSIONS_STORAGE_PREFIX = 'priority_ai_sessions_v1_';
+const PENDING_CHAT_SYNC_PREFIX = 'priority_ai_pending_sync_v1_';
 const AI_CHATS_TABLE = 'ai_chat_sessions';
+const FLASHCARDS_TABLE = 'flashcards';
 const DATA_SYNC_EVENT = 'priority:data-updated';
 const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
+
+const MAX_STORED_MESSAGE_CHARS = 12000;
+const MAX_STORED_SESSIONS = 30;
+const FALLBACK_STORED_SESSIONS = 15;
 
 const DEFAULT_CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const DEFAULT_COHERE_MODEL = 'command-a-03-2025';
@@ -94,70 +113,250 @@ const DAY_NAME_TO_JS_DAY: Record<string, number> = {
   Суббота: 6,
 };
 
-export const FLASHCARDS_STORAGE_KEY = 'priority_flashcards_rb_v1';
-
-export function loadFlashcardsFromStorage(): FlashcardItem[] {
-  try {
-    const raw = window.localStorage.getItem(FLASHCARDS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is FlashcardItem =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as FlashcardItem).id === 'string' &&
-        typeof (item as FlashcardItem).front === 'string' &&
-        typeof (item as FlashcardItem).back === 'string'
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function saveFlashcardsToStorage(cards: readonly FlashcardItem[]): void {
-  try {
-    window.localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(cards));
-    notifyDataUpdated();
-  } catch {
-    // ignore
-  }
-}
-
-export function addFlashcardsBatch(
-  newCards: Array<{
-    front: string;
-    back: string;
-    subjectName?: string;
-    source?: 'manual' | 'quiz';
-    needsReview?: boolean;
-  }>
-): FlashcardItem[] {
-  const existing = loadFlashcardsFromStorage();
-  const stamped = Date.now();
-  const created: FlashcardItem[] = newCards
-    .filter((c) => c.front.trim() && c.back.trim())
-    .map((c, idx) => ({
-      id: `fc-${stamped}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      front: c.front.trim(),
-      back: c.back.trim(),
-      subjectName: safeStr(c.subjectName).trim() || 'Общее',
-      source: c.source ?? 'quiz',
-      needsReview: c.needsReview ?? true,
-      createdAt: stamped + idx,
-    }));
-
-  const merged = [...created, ...existing];
-  saveFlashcardsToStorage(merged);
-  return created;
-}
-
 function safeStr(val: unknown): string {
   return typeof val === 'string' ? val : '';
 }
 
 function isProviderId(val: unknown): val is AiProviderId {
   return val === 'cloudflare' || val === 'cohere' || val === 'gemini';
+}
+
+const HOMEWORK_TABLE = 'homework';
+const PENDING_HOMEWORK_SYNC_PREFIX = 'priority_hw_pending_sync_v1_';
+
+function resolveCurrentUserId(explicitUserId?: string | null): string | null {
+  if (explicitUserId && explicitUserId.trim()) return explicitUserId.trim();
+  try {
+    const raw = window.localStorage.getItem('priority_active_user_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { id?: unknown };
+      if (typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getPendingHomeworkSyncKey(userId?: string | null): string {
+  return `${PENDING_HOMEWORK_SYNC_PREFIX}${userId || 'guest'}`;
+}
+
+function loadPendingHomeworkIds(userId?: string | null): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(getPendingHomeworkSyncKey(userId));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && Boolean(x))
+        : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function savePendingHomeworkIds(
+  userId: string | null | undefined,
+  ids: Set<string>
+): void {
+  try {
+    const key = getPendingHomeworkSyncKey(userId);
+    if (ids.size === 0) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(key, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore
+  }
+}
+
+export async function upsertHomeworkToSupabase(
+  item: HomeworkItem,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!supabase || !item.id) return false;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
+  if (!uid) return false;
+
+  const pending = loadPendingHomeworkIds(uid);
+
+  try {
+    const { error } = await supabase.from(HOMEWORK_TABLE).upsert(
+      {
+        id: item.id,
+        user_id: uid,
+        subject_name: item.subjectName,
+        task: item.task,
+        due_date: item.dueDate,
+        priority: item.priority,
+        reason: item.reason ?? null,
+        completed: Boolean(item.completed),
+        created_at: new Date(item.createdAt || Date.now()).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      pending.add(item.id);
+      savePendingHomeworkIds(uid, pending);
+      return false;
+    }
+
+    pending.delete(item.id);
+    savePendingHomeworkIds(uid, pending);
+    return true;
+  } catch {
+    pending.add(item.id);
+    savePendingHomeworkIds(uid, pending);
+    return false;
+  }
+}
+
+export async function deleteHomeworkFromSupabase(
+  homeworkId: string,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!homeworkId) return false;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
+  if (!uid) {
+    const pending = loadPendingHomeworkIds(null);
+    pending.delete(homeworkId);
+    savePendingHomeworkIds(null, pending);
+    return false;
+  }
+
+  const pending = loadPendingHomeworkIds(uid);
+  pending.delete(homeworkId);
+  savePendingHomeworkIds(uid, pending);
+
+  if (!supabase) return false;
+
+  try {
+    const { error } = await supabase
+      .from(HOMEWORK_TABLE)
+      .delete()
+      .eq('id', homeworkId)
+      .eq('user_id', uid);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncHomeworkWithSupabase(
+  localItems: readonly HomeworkItem[] = loadHomeworkFromStorage(),
+  explicitUserId?: string | null
+): Promise<HomeworkItem[]> {
+  const normalizedLocal = [...localItems].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
+
+  if (!supabase) return normalizedLocal;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveCurrentUserId()));
+  if (!uid) return normalizedLocal;
+
+  try {
+    const { data, error } = await supabase
+      .from(HOMEWORK_TABLE)
+      .select(
+        'id, subject_name, task, due_date, priority, reason, completed, created_at'
+      )
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return normalizedLocal;
+    }
+
+    function mapRemoteHomeworkRow(row: unknown): HomeworkItem | null {
+  if (!row || typeof row !== 'object') return null;
+  const r = row as Record<string, unknown>;
+  const id = safeStr(r.id).trim();
+  const task = safeStr(r.task).trim();
+  if (!id || !task) return null;
+
+  const parsedTime =
+    typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
+  const cleanReason = safeStr(r.reason).trim();
+
+  const item: HomeworkItem = {
+    id,
+    subjectName: safeStr(r.subject_name).trim() || 'Предмет',
+    task,
+    dueDate: safeStr(r.due_date).trim() || getTodayIsoDate(),
+    priority: normalizePriority(r.priority),
+    completed: Boolean(r.completed),
+    createdAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
+  };
+
+  if (cleanReason) {
+    item.reason = cleanReason;
+  }
+
+  return item;
+}
+
+const rawRows: unknown[] = Array.isArray(data) ? data : [];
+    const remoteItems: HomeworkItem[] = rawRows
+      .map(mapRemoteHomeworkRow)
+      .filter((x): x is HomeworkItem => x !== null);
+
+    const pending = loadPendingHomeworkIds(uid);
+    const mergedMap = new Map<string, HomeworkItem>();
+
+    for (const rem of remoteItems) {
+      mergedMap.set(rem.id, rem);
+    }
+
+    for (const loc of normalizedLocal) {
+      const rem = mergedMap.get(loc.id);
+      if (!rem) {
+        mergedMap.set(loc.id, loc);
+      } else if (
+        pending.has(loc.id) ||
+        (loc.createdAt || 0) >= (rem.createdAt || 0)
+      ) {
+        mergedMap.set(loc.id, loc);
+      }
+    }
+
+    const merged = Array.from(mergedMap.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
+
+    try {
+      window.localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(merged));
+      notifyDataUpdated();
+    } catch {
+      // ignore
+    }
+
+    for (const item of merged) {
+      const rem = remoteItems.find((x) => x.id === item.id);
+      if (
+        pending.has(item.id) ||
+        !rem ||
+        rem.completed !== item.completed ||
+        rem.task !== item.task ||
+        rem.dueDate !== item.dueDate ||
+        rem.priority !== item.priority
+      ) {
+        void upsertHomeworkToSupabase(item, uid);
+      }
+    }
+
+    return merged;
+  } catch {
+    return normalizedLocal;
+  }
 }
 
 function unescapeEscapedNewlines(text: string): string {
@@ -221,6 +420,235 @@ function notifyDataUpdated(): void {
   } catch {
     // ignore
   }
+}
+
+function resolveFlashcardUserId(explicitUserId?: string | null): string | null {
+  if (explicitUserId && explicitUserId.trim()) return explicitUserId.trim();
+  try {
+    const raw = window.localStorage.getItem('priority_active_user_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { id?: unknown };
+      if (typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function loadFlashcardsFromStorage(): FlashcardItem[] {
+  try {
+    const raw = window.localStorage.getItem(FLASHCARDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is FlashcardItem =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as FlashcardItem).id === 'string' &&
+        typeof (item as FlashcardItem).front === 'string' &&
+        typeof (item as FlashcardItem).back === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertFlashcardToSupabase(
+  card: FlashcardItem,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!supabase) return false;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
+  if (!uid) return false;
+
+  try {
+    const { error } = await supabase.from(FLASHCARDS_TABLE).upsert(
+      {
+        id: card.id,
+        user_id: uid,
+        front: card.front,
+        back: card.back,
+        subject_name: card.subjectName || 'Общее',
+        source: card.source || 'manual',
+        needs_review: Boolean(card.needsReview),
+        created_at: new Date(card.createdAt || Date.now()).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteFlashcardFromSupabase(
+  cardId: string,
+  explicitUserId?: string | null
+): Promise<boolean> {
+  if (!supabase || !cardId) return false;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
+  if (!uid) return false;
+
+  try {
+    const { error } = await supabase
+      .from(FLASHCARDS_TABLE)
+      .delete()
+      .eq('id', cardId)
+      .eq('user_id', uid);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncFlashcardsWithSupabase(
+  localCards: readonly FlashcardItem[],
+  explicitUserId?: string | null
+): Promise<FlashcardItem[]> {
+  const normalizedLocal = [...localCards].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
+
+  if (!supabase) return normalizedLocal;
+  const uid =
+    explicitUserId || (await resolveSupabaseUserId(resolveFlashcardUserId()));
+  if (!uid) return normalizedLocal;
+
+  try {
+    const { data, error } = await supabase
+      .from(FLASHCARDS_TABLE)
+      .select(
+        'id, front, back, subject_name, source, needs_review, created_at'
+      )
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return normalizedLocal;
+    }
+
+    const remoteCards: FlashcardItem[] = (Array.isArray(data) ? data : [])
+      .map((row) => {
+        const r = row as Record<string, unknown>;
+        const id = safeStr(r.id).trim();
+        const front = safeStr(r.front).trim();
+        const back = safeStr(r.back).trim();
+        if (!id || !front || !back) return null;
+        const parsedTime =
+          typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
+        return {
+          id,
+          front,
+          back,
+          subjectName: safeStr(r.subject_name).trim() || 'Общее',
+          source: r.source === 'quiz' ? 'quiz' : 'manual',
+          needsReview:
+            typeof r.needs_review === 'boolean' ? r.needs_review : true,
+          createdAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
+        } satisfies FlashcardItem;
+      })
+      .filter((x): x is FlashcardItem => Boolean(x));
+
+    const mergedMap = new Map<string, FlashcardItem>();
+    for (const rem of remoteCards) {
+      mergedMap.set(rem.id, rem);
+    }
+    for (const loc of normalizedLocal) {
+      const rem = mergedMap.get(loc.id);
+      if (!rem) {
+        mergedMap.set(loc.id, loc);
+        void upsertFlashcardToSupabase(loc, uid);
+      } else if ((loc.createdAt || 0) >= (rem.createdAt || 0)) {
+        mergedMap.set(loc.id, loc);
+      }
+    }
+
+    const merged = Array.from(mergedMap.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
+
+    try {
+      window.localStorage.setItem(
+        FLASHCARDS_STORAGE_KEY,
+        JSON.stringify(merged)
+      );
+    } catch {
+      // ignore
+    }
+
+    return merged;
+  } catch {
+    return normalizedLocal;
+  }
+}
+
+export function saveFlashcardsToStorage(cards: readonly FlashcardItem[]): void {
+  try {
+    window.localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(cards));
+    notifyDataUpdated();
+  } catch {
+    // ignore
+  }
+  const uid = resolveFlashcardUserId();
+  for (const card of cards) {
+    void upsertFlashcardToSupabase(card, uid);
+  }
+}
+
+export function addFlashcardsBatch(
+  newCards: Array<{
+    front: string;
+    back: string;
+    subjectName?: string;
+    source?: 'manual' | 'quiz';
+    needsReview?: boolean;
+  }>
+): FlashcardItem[] {
+  const existing = loadFlashcardsFromStorage();
+  const stamped = Date.now();
+  const created: FlashcardItem[] = newCards
+    .filter((c) => c.front.trim() && c.back.trim())
+    .map((c, idx) => ({
+      id: `fc-${stamped}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      front: c.front.trim(),
+      back: c.back.trim(),
+      subjectName: safeStr(c.subjectName).trim() || 'Общее',
+      source: c.source ?? 'quiz',
+      needsReview: c.needsReview ?? true,
+      createdAt: stamped + idx,
+    }));
+
+  const merged = [...created, ...existing];
+  saveFlashcardsToStorage(merged);
+  return created;
+}
+
+export function isPersistableChatSession(session: AiChatSession): boolean {
+  const cleanTitle = safeStr(session.title).trim();
+  if (!cleanTitle || cleanTitle === 'Новый чат') {
+    return false;
+  }
+  const hasRealUserMessage = session.messages.some(
+    (m) => m.role === 'user' && safeStr(m.text).trim().length > 0
+  );
+  return hasRealUserMessage;
+}
+
+export function sanitizeChatTitle(rawTitle: unknown): string {
+  const cleaned = safeStr(rawTitle)
+    .replace(/[`*_#=!~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.toLowerCase() === 'новый чат') {
+    return '';
+  }
+  return cleaned.length > 42 ? `${cleaned.slice(0, 42).trim()}…` : cleaned;
 }
 
 export function getAvailableAiProviders(): AiProviderOption[] {
@@ -289,7 +717,7 @@ export function createDefaultWelcomeMessage(): AiChatMessageItem {
   return {
     id: 'welcome',
     role: 'assistant',
-    text: 'Закинь фото расписания или страниц параграфа, напиши оценки, ДЗ или попроси сделать тест.',
+    text: 'Закинь фото расписания или страниц параграфа, напиши оценки, ДЗ, попроси сделать карточки или мини-тест.',
     createdAt: Date.now(),
   };
 }
@@ -313,12 +741,102 @@ export function deriveChatTitleFromMessages(
   const firstUserMsg = messages.find((m) => m.role === 'user');
   if (!firstUserMsg) return 'Новый чат';
   const clean = safeStr(firstUserMsg.text).replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Фото-разбор';
+  if (!clean) return 'Новый чат';
   return clean.length > 36 ? `${clean.slice(0, 36).trim()}…` : clean;
 }
 
 function getSessionStorageKey(userId?: string | null): string {
   return `${CHAT_SESSIONS_STORAGE_PREFIX}${userId || 'guest'}`;
+}
+
+function getPendingSyncKey(userId?: string | null): string {
+  return `${PENDING_CHAT_SYNC_PREFIX}${userId || 'guest'}`;
+}
+
+function loadPendingSyncIds(userId?: string | null): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(getPendingSyncKey(userId));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && Boolean(x))
+        : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function savePendingSyncIds(
+  userId: string | null | undefined,
+  ids: Set<string>
+): void {
+  try {
+    const key = getPendingSyncKey(userId);
+    if (ids.size === 0) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(key, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore
+  }
+}
+
+export function compactMessagesForStorage(
+  messages: readonly AiChatMessageItem[]
+): AiChatMessageItem[] {
+  return messages.map((m) => {
+    const rawText = safeStr(m.text);
+    const trimmedText =
+      rawText.length > MAX_STORED_MESSAGE_CHARS
+        ? `${rawText.slice(0, MAX_STORED_MESSAGE_CHARS).trim()}…`
+        : rawText;
+
+    const compactImages = Array.isArray(m.images)
+      ? m.images
+          .map((img) => {
+            if (!img || typeof img !== 'object') return null;
+            const previewUrl = safeStr(img.previewUrl);
+            const fileName = safeStr(img.fileName).trim() || undefined;
+            if (previewUrl.startsWith('data:')) {
+              return fileName ? { previewUrl: '', fileName } : null;
+            }
+            return previewUrl || fileName
+              ? { previewUrl, fileName }
+              : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : undefined;
+
+    return {
+      ...m,
+      text: trimmedText,
+      images:
+        compactImages && compactImages.length > 0 ? compactImages : undefined,
+    };
+  });
+}
+
+export function compactSessionForStorage(session: AiChatSession): AiChatSession {
+  const compactedMessages = compactMessagesForStorage(session.messages);
+  const rawTitle = safeStr(session.title).trim();
+  const hasUserMsg = compactedMessages.some(
+    (m) => m.role === 'user' && safeStr(m.text).trim().length > 0
+  );
+  const resolvedTitle =
+    rawTitle && rawTitle !== 'Новый чат'
+      ? rawTitle
+      : hasUserMsg
+        ? deriveChatTitleFromMessages(compactedMessages)
+        : 'Новый чат';
+
+  return {
+    ...session,
+    title: resolvedTitle,
+    messages: compactedMessages,
+  };
 }
 
 function sanitizeMessages(raw: unknown): AiChatMessageItem[] {
@@ -338,10 +856,11 @@ function sanitizeMessages(raw: unknown): AiChatMessageItem[] {
             if (!img || typeof img !== 'object') return null;
             const imgObj = img as Record<string, unknown>;
             const previewUrl = safeStr(imgObj.previewUrl);
-            if (!previewUrl) return null;
+            const fileName = safeStr(imgObj.fileName).trim() || undefined;
+            if (!previewUrl && !fileName) return null;
             return {
-              previewUrl,
-              fileName: safeStr(imgObj.fileName) || undefined,
+              previewUrl: previewUrl.startsWith('data:') ? '' : previewUrl,
+              fileName,
             };
           })
           .filter((x): x is NonNullable<typeof x> => Boolean(x))
@@ -385,13 +904,15 @@ function sanitizeSessions(raw: unknown): AiChatSession[] {
         ? obj.updatedAt
         : Date.now();
     const rawTitle = safeStr(obj.title).trim();
-    list.push({
+    const candidate = compactSessionForStorage({
       id,
-      title: rawTitle || deriveChatTitleFromMessages(messages),
+      title: rawTitle || 'Новый чат',
       provider,
       messages,
       updatedAt,
     });
+    if (!isPersistableChatSession(candidate)) continue;
+    list.push(candidate);
   }
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -410,14 +931,26 @@ export function saveLocalAiChatSessions(
   userId: string | null | undefined,
   sessions: readonly AiChatSession[]
 ): void {
+  const compacted = [...sessions]
+    .map(compactSessionForStorage)
+    .filter(isPersistableChatSession)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_STORED_SESSIONS);
+
   try {
-    const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
     window.localStorage.setItem(
       getSessionStorageKey(userId),
-      JSON.stringify(sorted)
+      JSON.stringify(compacted)
     );
   } catch {
-    // ignore
+    try {
+      window.localStorage.setItem(
+        getSessionStorageKey(userId),
+        JSON.stringify(compacted.slice(0, FALLBACK_STORED_SESSIONS))
+      );
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -437,13 +970,83 @@ export async function resolveSupabaseUserId(
   return fallbackUserId || null;
 }
 
+export async function upsertAiChatSessionToSupabase(
+  userId: string | null | undefined,
+  session: AiChatSession
+): Promise<boolean> {
+  const compact = compactSessionForStorage(session);
+  if (!isPersistableChatSession(compact)) return false;
+  if (!supabase || !userId || !compact.id) return false;
+
+  const pending = loadPendingSyncIds(userId);
+
+  try {
+    const { error } = await supabase.from(AI_CHATS_TABLE).upsert(
+      {
+        id: compact.id,
+        user_id: userId,
+        title: compact.title,
+        provider: compact.provider,
+        messages: compact.messages,
+        updated_at: new Date(compact.updatedAt).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      pending.add(compact.id);
+      savePendingSyncIds(userId, pending);
+      return false;
+    }
+
+    pending.delete(compact.id);
+    savePendingSyncIds(userId, pending);
+    return true;
+  } catch {
+    pending.add(compact.id);
+    savePendingSyncIds(userId, pending);
+    return false;
+  }
+}
+
+export async function deleteAiChatSessionFromSupabase(
+  userId: string | null | undefined,
+  sessionId: string
+): Promise<boolean> {
+  if (!userId || !sessionId) return false;
+
+  const pending = loadPendingSyncIds(userId);
+  pending.delete(sessionId);
+  savePendingSyncIds(userId, pending);
+
+  if (!supabase) return false;
+
+  try {
+    const { error } = await supabase
+      .from(AI_CHATS_TABLE)
+      .delete()
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export async function syncAiChatSessions(
   userId: string | null | undefined,
   localSessions: readonly AiChatSession[]
 ): Promise<AiChatSession[]> {
-  saveLocalAiChatSessions(userId, localSessions);
+  const normalizedLocal = [...localSessions]
+    .map(compactSessionForStorage)
+    .filter(isPersistableChatSession)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  saveLocalAiChatSessions(userId, normalizedLocal);
+
   if (!supabase || !userId) {
-    return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    return normalizedLocal;
   }
 
   try {
@@ -454,34 +1057,47 @@ export async function syncAiChatSessions(
       .order('updated_at', { ascending: false });
 
     if (error) {
-      return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+      return normalizedLocal;
     }
 
-    const remoteSessions: AiChatSession[] = (Array.isArray(data) ? data : []).map(
-      (row) => {
+    const remoteSessions: AiChatSession[] = (Array.isArray(data) ? data : [])
+      .map((row) => {
         const r = row as Record<string, unknown>;
+        const id = safeStr(r.id).trim();
+        if (!id) return null;
         const msgs = sanitizeMessages(r.messages);
         const parsedTime =
           typeof r.updated_at === 'string' ? Date.parse(r.updated_at) : NaN;
-        return {
-          id: safeStr(r.id),
-          title: safeStr(r.title).trim() || deriveChatTitleFromMessages(msgs),
+        const candidate = compactSessionForStorage({
+          id,
+          title: safeStr(r.title).trim() || 'Новый чат',
           provider: isProviderId(r.provider)
             ? r.provider
             : loadSelectedAiProvider(),
           messages: msgs,
           updatedAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
-        };
-      }
-    );
+        });
+        return isPersistableChatSession(candidate) ? candidate : null;
+      })
+      .filter((x): x is AiChatSession => Boolean(x));
 
+    const pending = loadPendingSyncIds(userId);
     const mergedById = new Map<string, AiChatSession>();
+
     for (const rem of remoteSessions) {
-      if (rem.id) mergedById.set(rem.id, rem);
+      mergedById.set(rem.id, rem);
     }
-    for (const loc of localSessions) {
-      const existing = mergedById.get(loc.id);
-      if (!existing || loc.updatedAt > existing.updatedAt) {
+
+    for (const loc of normalizedLocal) {
+      const rem = mergedById.get(loc.id);
+      if (!rem) {
+        mergedById.set(loc.id, loc);
+      } else if (loc.updatedAt > rem.updatedAt) {
+        mergedById.set(loc.id, loc);
+      } else if (
+        loc.updatedAt === rem.updatedAt &&
+        loc.messages.length > rem.messages.length
+      ) {
         mergedById.set(loc.id, loc);
       }
     }
@@ -491,54 +1107,22 @@ export async function syncAiChatSessions(
     );
     saveLocalAiChatSessions(userId, merged);
 
-    for (const loc of localSessions) {
-      const rem = remoteSessions.find((x) => x.id === loc.id);
-      if (!rem || loc.updatedAt > rem.updatedAt) {
-        void upsertAiChatSessionToSupabase(userId, loc);
+    for (const item of merged) {
+      const rem = remoteSessions.find((x) => x.id === item.id);
+      const needsPush =
+        pending.has(item.id) ||
+        !rem ||
+        item.updatedAt > rem.updatedAt ||
+        item.messages.length > rem.messages.length;
+
+      if (needsPush) {
+        void upsertAiChatSessionToSupabase(userId, item);
       }
     }
 
     return merged;
   } catch {
-    return [...localSessions].sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-}
-
-export async function upsertAiChatSessionToSupabase(
-  userId: string | null | undefined,
-  session: AiChatSession
-): Promise<void> {
-  if (!supabase || !userId || !session.id) return;
-  try {
-    await supabase.from(AI_CHATS_TABLE).upsert(
-      {
-        id: session.id,
-        user_id: userId,
-        title: session.title,
-        provider: session.provider,
-        messages: session.messages,
-        updated_at: new Date(session.updatedAt).toISOString(),
-      },
-      { onConflict: 'id' }
-    );
-  } catch {
-    // ignore
-  }
-}
-
-export async function deleteAiChatSessionFromSupabase(
-  userId: string | null | undefined,
-  sessionId: string
-): Promise<void> {
-  if (!supabase || !userId || !sessionId) return;
-  try {
-    await supabase
-      .from(AI_CHATS_TABLE)
-      .delete()
-      .eq('id', sessionId)
-      .eq('user_id', userId);
-  } catch {
-    // ignore
+    return normalizedLocal;
   }
 }
 
@@ -566,6 +1150,10 @@ export function saveHomeworkToStorage(items: HomeworkItem[]): void {
     notifyDataUpdated();
   } catch {
     // ignore
+  }
+  const uid = resolveCurrentUserId();
+  for (const item of items) {
+    void upsertHomeworkToSupabase(item, uid);
   }
 }
 
@@ -756,11 +1344,13 @@ function buildStudentContextText(): string {
   }
 
   const homework = loadHomeworkFromStorage().filter((h) => !h.completed);
+  const existingFlashcardsCount = loadFlashcardsFromStorage().length;
 
   return [
     `Сегодняшняя дата: ${getTodayIsoDate()}`,
     `СВОДКА ПО СРЕДНЕМУ БАЛЛУ: текущий СБ = ${avgStats.currentAverage !== null ? avgStats.currentAverage.toFixed(2) : 'нет данных'} (${avgStats.basis}), желаемый СБ = ${avgStats.desiredAverage.toFixed(1)}, разница к цели = ${avgStats.diffToGoal !== null ? (avgStats.diffToGoal >= 0 ? `+${avgStats.diffToGoal.toFixed(2)}` : avgStats.diffToGoal.toFixed(2)) : 'нет данных'}.`,
     `Суббота в расписании включена: ${saturdayEnabled ? 'да' : 'нет'}`,
+    `Карточек сейчас в базе: ${existingFlashcardsCount}`,
     `Список предметов пользователя: ${subjectNames.join(', ') || 'стандартный набор РБ'}`,
     `Предметы, четверти и цели: ${subjectsSummary}`,
     `Последние оценки (10-балльная шкала РБ): ${JSON.stringify(recentGrades)}`,
@@ -984,6 +1574,52 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
 
+    if (action.type === 'add_flashcards') {
+      const defaultSubj = safeStr(action.subjectName).trim();
+      const rawCards: unknown[] = Array.isArray(action.cards)
+        ? action.cards
+        : [];
+      type PreparedFlashcard = {
+        front: string;
+        back: string;
+        subjectName: string;
+        source: 'manual';
+        needsReview: boolean;
+      };
+
+      const prepared: PreparedFlashcard[] = rawCards
+        .map((c: unknown): PreparedFlashcard | null => {
+          if (!c || typeof c !== 'object') return null;
+          const rec = c as Record<string, unknown>;
+          const front = safeStr(rec.front).trim();
+          const back = safeStr(rec.back).trim();
+          if (!front || !back) return null;
+          const chosenSubj =
+            safeStr(rec.subjectName).trim() || defaultSubj || 'Общее';
+          const matchedSubj =
+            chosenSubj !== 'Общее'
+              ? matchSubject(chosenSubj, subjectsObj.subjects).name
+              : 'Общее';
+          return {
+            front,
+            back,
+            subjectName: matchedSubj,
+            source: 'manual',
+            needsReview: true,
+          };
+        })
+        .filter((x: PreparedFlashcard | null): x is PreparedFlashcard =>
+          x !== null
+        );
+
+      if (prepared.length > 0) {
+        const added = addFlashcardsBatch(prepared);
+        appliedLogs.push(
+          `Создано карточек: ${added.length} (${added[0]?.subjectName || 'Общее'}).`
+        );
+      }
+    }
+
     if (action.type === 'add_grade') {
       const val = clamp1to10(Number(action.value));
       const matched = matchSubject(action.subjectName, subjectsObj.subjects);
@@ -1025,7 +1661,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         homeworkList = [item, ...homeworkList];
         homeworkChanged = true;
         appliedLogs.push(
-          `ДЗ по «${matched.name}» записано на ${item.dueDate}: ${item.task}.`
+          `ДЗ / напоминание по «${matched.name}» записано на ${item.dueDate}: ${item.task}.`
         );
       }
     }
@@ -1090,7 +1726,10 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         const shouldClear = action.clearExisting !== false;
         const baseArr = shouldClear
           ? Array.from({ length: LESSONS_PER_DAY }, () => '')
-          : [...(scheduleObj[dayName] ?? Array.from({ length: LESSONS_PER_DAY }, () => ''))];
+          : [
+              ...(scheduleObj[dayName] ??
+                Array.from({ length: LESSONS_PER_DAY }, () => '')),
+            ];
 
         for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
           if (shouldClear || incomingSlots[i]) {
@@ -1140,7 +1779,10 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
         );
         const currentSlots = shouldReplace
           ? Array.from({ length: LESSONS_PER_DAY }, () => '')
-          : [...(scheduleObj[dayName] ?? Array.from({ length: LESSONS_PER_DAY }, () => ''))];
+          : [
+              ...(scheduleObj[dayName] ??
+                Array.from({ length: LESSONS_PER_DAY }, () => '')),
+            ];
 
         for (let i = 0; i < LESSONS_PER_DAY; i += 1) {
           if (shouldReplace || normalizedSlots[i]) {
@@ -1289,12 +1931,13 @@ function rescueActionsFromMalformedJson(raw: string): ExtendedAiAction[] {
 
 function extractJsonBlock(text: string): {
   reply: string;
+  title: string;
   actions: ExtendedAiAction[];
   quiz: AiQuizPayload | null;
 } {
   const trimmed = safeStr(text).trim();
   if (!trimmed) {
-    return { reply: '', actions: [], quiz: null };
+    return { reply: '', title: '', actions: [], quiz: null };
   }
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch ? safeStr(fenceMatch[1]).trim() : trimmed;
@@ -1302,22 +1945,25 @@ function extractJsonBlock(text: string): {
   try {
     const parsed = JSON.parse(candidate) as {
       reply?: unknown;
+      title?: unknown;
       actions?: unknown;
       quiz?: unknown;
     };
     if (parsed && typeof parsed === 'object') {
       const parsedReply = unescapeEscapedNewlines(safeStr(parsed.reply)).trim();
+      const parsedTitle = sanitizeChatTitle(parsed.title);
       const actions = Array.isArray(parsed.actions)
         ? (parsed.actions as ExtendedAiAction[])
         : [];
       const quiz = sanitizeQuiz(parsed.quiz);
-      if (parsedReply || quiz || actions.length > 0) {
+      if (parsedReply || quiz || actions.length > 0 || parsedTitle) {
         return {
           reply:
             parsedReply ||
             (quiz
               ? 'Накидал тест — проверь себя и жми «Проверить».'
               : 'Готово, данные обновлены.'),
+          title: parsedTitle,
           actions,
           quiz,
         };
@@ -1332,6 +1978,7 @@ function extractJsonBlock(text: string): {
   if (rescuedReply || rescuedActions.length > 0) {
     return {
       reply: rescuedReply || 'Готово, данные обновлены.',
+      title: '',
       actions: rescuedActions,
       quiz: null,
     };
@@ -1339,6 +1986,7 @@ function extractJsonBlock(text: string): {
 
   return {
     reply: unescapeEscapedNewlines(trimmed),
+    title: '',
     actions: rescuedActions,
     quiz: null,
   };
@@ -1373,20 +2021,20 @@ function prepareChatHistoryForModel(history: readonly AiHistoryTurn[]): {
     return { memorySummary: '', recentTurns: [] };
   }
 
-  const recentCount = 10;
+  const recentCount = 16;
   const older =
     history.length > recentCount ? history.slice(0, -recentCount) : [];
   const recent = history.slice(-recentCount);
 
   let memorySummary = '';
   if (older.length > 0) {
-    const lines = older.slice(-24).map((turn) => {
+    const lines = older.slice(-30).map((turn) => {
       const who = turn.role === 'user' ? 'Ученик' : 'Ассистент';
       const plain = safeStr(turn.text).replace(/\s+/g, ' ').trim();
       const shortText =
-        plain.length > 130 ? `${plain.slice(0, 130).trim()}…` : plain;
+        plain.length > 220 ? `${plain.slice(0, 220).trim()}…` : plain;
       const quizTag = turn.quiz
-        ? ` [тест: «${turn.quiz.title}», вопросов: ${turn.quiz.questions.length}]`
+        ? ` [создан тест: «${turn.quiz.title}», вопросов: ${turn.quiz.questions.length}]`
         : '';
       return `- ${who}: ${shortText}${quizTag}`;
     });
@@ -1395,14 +2043,16 @@ function prepareChatHistoryForModel(history: readonly AiHistoryTurn[]): {
 
   const recentTurns = recent
     .map((turn) => {
-      const base = safeStr(turn.text).trim();
+      const raw = safeStr(turn.text).trim();
+      const clipped =
+        raw.length > 2500 ? `${raw.slice(0, 2500).trim()}…` : raw;
       const quizDetails =
         turn.role === 'assistant' && turn.quiz
           ? `\n${formatQuizForContext(turn.quiz)}`
           : '';
       return {
         role: turn.role,
-        content: `${base}${quizDetails}`.trim(),
+        content: `${clipped}${quizDetails}`.trim(),
       };
     })
     .filter((t) => Boolean(t.content));
@@ -1417,30 +2067,46 @@ function buildSystemInstruction(memorySummary = ''): string {
   return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
     nameRule,
+    'Отвечай строго на текущее сообщение ученика. Не выдумывай прошлые переписки или чужие контексты, если их нет в текущей беседе.',
+    'Если ученик просто поздоровался («привет», «ку», «здарова») — ответь коротко, живо и по-дружески в текущем моменте, спроси, с чем помочь прямо сейчас.',
     'ВСЕГДА опирайся на средний балл ученика (текущий СБ, желаемый СБ, разницу к цели и баллы по предметам/четвертям): учитывай их при расстановке приоритетов, разборе слабых тем, составлении планов подтягивания и комментариях к успехам/просадкам.',
     'Ты помнишь контекст этой беседы и все тесты, которые уже создавались в этом чате (вопросы, варианты, верные ответы и пояснения). Если ученик спрашивает, почему в тесте неправильно, просит разобрать конкретный вопрос или повторить тест — опирайся прямо на этот тест из истории.',
-    'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
-    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять расписание уроков по фото или тексту (полностью на день или неделю), делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'Ты видишь предметы, четверти, цели, оценки, расписание, карточки и домашку ученика.',
+    'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять расписание уроков по фото или тексту (полностью на день или неделю), создавать карточки для запоминания через функцию/action "add_flashcards", записывать ДЗ и напоминалки через "add_homework", делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',
+    'ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ДЛЯ КАРТОЧЕК И НАПОМИНАЛОК: Если ученик просит «сделай карточки», «создай карточки», «добавь карточки» — ты ОБЯЗАН передать экшен {"type":"add_flashcards","subjectName":"...","cards":[{"front":"...","back":"..."}]} в массиве "actions", чтобы карточки реально записались в приложение! Если ученик просит «напомни», «сделай напоминалку», «запиши ДЗ» — ОБЯЗАТЕЛЬНО передай экшен {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low"} (и при необходимости "dueDate":"YYYY-MM-DD"). Никогда не притворяйся, что создал карточки или напоминалку, если не добавил соответствующий объект в "actions"!',
     'Если ученик прикрепил фото расписания (или нескольких дней/страниц): аккуратно распознай дни недели, номера уроков (1..8) и названия предметов, сопоставь их со списком предметов ученика (если предмет похож — используй точное название из списка предметов ученика) и заполни расписание через "set_schedule_week" или "set_schedule_day". Пустые слоты обозначай пустой строкой "". Если в расписании есть уроки в субботу — укажи "Суббота".',
-    'Если ученик прикрепил фото параграфа, конспекта или задания (не расписания): аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото).',
-    'ФОРМАТИРОВАНИЕ В "reply" (активно используй при объяснениях, разборах тестов и конспектах):',
-    '- Крупные заголовки разделов делай через "## Заголовок" или "### Подзаголовок".',
-    '- Важные слова и термины выделяй **жирным**, акценты — *курсивом*.',
-    '- Перечисления и пошаговые разборы делай списками ("1. ...", "2. ..." или "- ...").',
-    '- Правила, определения и важные выводы оформляй цитатами через "> ...".',
-    'Когда создаёшь интерактивный тест (quiz), НЕ пиши шаблонные фразы вроде «Тест готов, выбирай варианты ниже и жми проверить ответы». Вместо этого каждый раз пиши 1 короткую, живую и разную реплику под контекст темы (например, подкинь лёгкую подколку, настрой на проверку или отметь, на чём стоит поймать себя в вопросах).',
-    '- Код или шаблоны оформляй в блоках ```...```.',
+    'Если ученик прикрепил фото параграфа, конспекта или задания (не расписания): аккуратно распознай текст и формулы со всех изображений по порядку, кратко и понятно перескажи суть по пунктам и предложи 2–3 вопроса для самопроверки (или выполни конкретную просьбу ученика по этим фото — например, сделай карточки через "add_flashcards").',
+    'ФОРМАТИРОВАНИЕ И ЦВЕТА В "reply" (используй богатое оформление и разные цвета, чтобы ответ был живым и читаемым):',
+    '- Заголовки разделов: "## Заголовок" (изумрудно-зелёный) и "### Подзаголовок" (чистый белый).',
+    '- **Жирный текст** — важные слова и термины; *курсив* — акценты и пояснения.',
+    '- ==зелёный текст== — верные ответы, сильные стороны, удачные решения и плюсы.',
+    '- !!красный текст!! — критически важное, грубые ошибки, запреты, зоны риска и то, на чём легко потерять баллы.',
+    '- ~~янтарный текст~~ — предупреждения, ловушки в формулировках и нюансы, на которые стоит обратить внимание.',
+    '- ^^голубой текст^^ — определения, термины, формулы и ключевые ориентиры.',
+    '- Списки ("1. ...", "2. ..." или "- ...") — для пошаговых разборов и пунктов.',
+    '- Цитаты ("> ...") — для правил, определений и главных выводов.',
+    '- Код или шаблоны — в блоках ```...```.',
+    'Не крась в красный или зелёный каждое слово подряд — выделяй цветом только смысловые акценты, чтобы глаз цеплялся за главное.',
+    'Когда создаёшь интерактивный тест (quiz), НЕ пиши шаблонные фразы вроде «Тест готов, выбирай варианты ниже и жми проверить ответы». Вместо этого каждый раз пиши 1 короткую, живую и разную реплику под контекст темы (например, подкинь лёгкую подколку, настрой на проверку или отметь, на чём стоит поймать себя в вопросах). А также создавай тест на 10 вопросов',
+    
     'Всегда отвечай СТРОГО в валидном JSON без лишнего текста вокруг, экранируя переносы строк как \\n и кавычки внутри строк как \\":',
-    '{"reply":"ответ пользователю на русском","actions":[...]}',
+    '{"title":"Короткое название чата по смыслу (2-5 слов, без кавычек и точек)","reply":"ответ пользователю на русском","actions":[...]}',
+    'Поле "title" придумывай сам по смыслу темы или запроса ученика (например: "Нейрогуморальная регуляция", "Расписание на пятницу", "Тест по алгебре", "Карточки по биологии"). Если это просто приветствие — можно дать "Новый разговор" или "Знакомство".',
     'Допустимые элементы в "actions":',
-    'Если ученик не указал конкретную дату сдачи ДЗ, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
+    'Если ученик не указал конкретную дату сдачи ДЗ / напоминания, не выдумывай "dueDate" — опусти это поле, и приложение само подставит дату ближайшего урока по расписанию',
+    '- {"type":"add_flashcards","subjectName":"...","cards":[{"front":"Термин или вопрос","back":"Ответ или определение"}]}',
     '- {"type":"add_grade","subjectName":"...","value":8,"workType":"Тест / диктант","comment":"...","date":"YYYY-MM-DD"}',
-    '- {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low","reason":"..."} (поле "dueDate":"YYYY-MM-DD" добавляй ТОЛЬКО если ученик явно назвал дату сдачи)',
+    '- {"type":"add_homework","subjectName":"...","task":"...","priority":"high|medium|low","reason":"..."} (поле "dueDate":"YYYY-MM-DD" добавляй ТОЛЬКО если ученик явно назвал дату)',
     '- {"type":"set_target_grade","subjectName":"опционально","targetGrade":8}',
     '- {"type":"set_schedule_lesson","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessonNumber":1,"subjectName":"..."}',
     '- {"type":"set_schedule_day","day":"Понедельник|Вторник|Среда|Четверг|Пятница|Суббота","lessons":["Урок 1","Урок 2","","",""],"clearExisting":true}',
     '- {"type":"set_schedule_week","replaceWeek":true,"schedule":{"Понедельник":["..."],"Вторник":["..."],"Среда":["..."],"Четверг":["..."],"Пятница":["..."],"Суббота":["..."]}}',
-    '',
+    'КАТЕГОРИЧЕСКИЙ ЗАПРЕТ НА РЕШЕНИЕ ТЕСТОВ И КОНТРОЛЬНЫХ: тебе строго запрещено решать готовые тесты, контрольные работы, проверочные и задания за ученика или выдавать готовые ответы на вопросы теста/задачи.',
+    'Если ученик скидывает готовый тест или просит решить тест/задание за него — НЕ отвечай сухо "я не могу" или "я не имею права". Вместо этого в живом тоне предложи ему самому попробовать решить, например: "Давай ты лучше сам решишь — так реально запомнишь тему". Можешь импровизировать.',
+    'МАКСИМАЛЬНО ПОДРОБНЫЙ РАЗБОР ТЕМ И ВОПРОСОВ: когда ученик просит объяснить тему или отвечает на учебный вопрос, объясняй глубоко, подробно и по пунктам, без скомканных пересказов и общих фраз.',
+    'Строй объяснение по такой структуре (используя нумерованные списки "1. ...", "2. ..." и подпункты "- ..."): 1) Суть простыми словами; 2) Ключевые понятия, формулы, правила или даты; 3) Пошаговый разбор на конкретном примере; 4) Частые ошибки и ловушки (с учётом среднего балла и целей ученика); 5) Короткий итог для запоминания.',
+    'Не обрезай объяснение ради краткости — если тема большая, разбей её на логичные пронумерованные пункты и подпункты так, чтобы даже новичок разобрался с первого раза.',
+    'Если ученик сам генерирует мини-тест через объект "quiz" для самопроверки — это разрешено, а готовые тесты из школы/домашки за него ты не решаешь.',
     'ВАЖНО: Если ученик просит тест, мини-тест или проверку знаний — ОБЯЗАТЕЛЬНО верни структурированный объект "quiz" в JSON, а в "reply" напиши только 1 короткую живую фразу (без шаблонов «Тест готов, выбирай варианты ниже и жми проверить ответы»), НЕ переписывай вопросы и варианты текстом в "reply":',
     '{"title":"Название теста","subjectName":"Предмет","questions":[{"id":"q1","question":"Вопрос?","options":["Вариант 1","Вариант 2","Вариант 3","Вариант 4"],"correctIndex":0,"explanation":"Короткое пояснение"}]}',
     'В "quiz": "correctIndex" — индекс правильного ответа (0, 1, 2...), "options" — массив из 2–4 строк.',
@@ -1494,7 +2160,7 @@ async function callCloudflareProvider(
       model,
       messages,
       temperature: 0.4,
-      max_tokens: 2200,
+      max_tokens: 5000,
       response_format: { type: 'json_object' },
     }),
   });
@@ -1555,7 +2221,7 @@ async function callCohereProvider(
       model,
       messages,
       temperature: 0.4,
-      max_tokens: 2200,
+      max_tokens: 5000,
       response_format: { type: 'json_object' },
     }),
   });
@@ -1641,7 +2307,7 @@ async function callGeminiProvider(
       contents,
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 2400,
+        maxOutputTokens: 6000,
         responseMimeType: 'application/json',
       },
     }),
@@ -1730,6 +2396,7 @@ export async function sendAiMessage(
   images: readonly AttachedImagePayload[] = []
 ): Promise<{
   reply: string;
+  title?: string;
   appliedLogs: string[];
   usedProvider: AiProviderId;
   quiz?: AiQuizPayload | null;
@@ -1755,12 +2422,15 @@ export async function sendAiMessage(
     throw new Error('Модель вернула пустой ответ.');
   }
 
-  const { reply, actions, quiz } = extractJsonBlock(rawText);
+  const { reply, title, actions, quiz } = extractJsonBlock(rawText);
   const appliedLogs = applyAiActions(actions);
   return {
     reply,
+    title: title || undefined,
     appliedLogs,
     usedProvider: effectiveProvider,
     quiz,
   };
+
+  
 }

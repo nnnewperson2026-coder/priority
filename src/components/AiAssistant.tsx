@@ -35,11 +35,12 @@ import {
   addFlashcardsBatch,
   createNewAiChatSession,
   deleteAiChatSessionFromSupabase,
-  deriveChatTitleFromMessages,
   getAvailableAiProviders,
+  isPersistableChatSession,
   loadLocalAiChatSessions,
   loadSelectedAiProvider,
   resolveSupabaseUserId,
+  sanitizeChatTitle,
   saveLocalAiChatSessions,
   saveSelectedAiProvider,
   sendAiMessage,
@@ -83,8 +84,16 @@ interface SpeechRecognitionInstance {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
 
+interface TabSessionSnapshot {
+  userKey: string;
+  draftSession: AiChatSession;
+  activeSessionId: string;
+  showStartMenu: boolean;
+}
+
 const AI_DRAFT_PROMPT_STORAGE_KEY = 'priority_ai_draft_prompt_v1';
 const CACHED_ACTIVE_USER_KEY = 'priority_active_user_v1';
+const TAB_SNAPSHOT_STORAGE_KEY = 'priority_ai_tab_snapshot_v1';
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGES_PER_MESSAGE = 6;
 
@@ -97,6 +106,19 @@ function getNowMs(): number {
 function makeMsgId(prefix: 'u' | 'a' | 'img'): string {
   msgSeq += 1;
   return `${prefix}-${msgSeq}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function consumePendingAiPrompt(): string {
+  try {
+    const raw = window.localStorage.getItem(AI_DRAFT_PROMPT_STORAGE_KEY);
+    if (raw && raw.trim()) {
+      window.localStorage.removeItem(AI_DRAFT_PROMPT_STORAGE_KEY);
+      return raw.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
 }
 
 function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
@@ -124,11 +146,56 @@ function formatChatText(text: string): string {
 }
 
 function renderInlineFormatted(text: string) {
-  const tokenPattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|_[^_\n]+_)/g;
+  const tokenPattern =
+    /(==[^=\n]+==|!![^!\n]+!!|~~[^~\n]+~~|\^\^[^^\n]+\^\^|`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|_[^_\n]+_)/g;
   const parts = text.split(tokenPattern);
 
   return parts.map((part, idx) => {
     if (!part) return null;
+
+    if (part.startsWith('==') && part.endsWith('==') && part.length >= 4) {
+      return (
+        <span
+          key={idx}
+          className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-300"
+        >
+          {part.slice(2, -2)}
+        </span>
+      );
+    }
+
+    if (part.startsWith('!!') && part.endsWith('!!') && part.length >= 4) {
+      return (
+        <span
+          key={idx}
+          className="rounded-md border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-300"
+        >
+          {part.slice(2, -2)}
+        </span>
+      );
+    }
+
+    if (part.startsWith('~~') && part.endsWith('~~') && part.length >= 4) {
+      return (
+        <span
+          key={idx}
+          className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300"
+        >
+          {part.slice(2, -2)}
+        </span>
+      );
+    }
+
+    if (part.startsWith('^^') && part.endsWith('^^') && part.length >= 4) {
+      return (
+        <span
+          key={idx}
+          className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-300"
+        >
+          {part.slice(2, -2)}
+        </span>
+      );
+    }
 
     if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
       return (
@@ -287,7 +354,7 @@ function FormattedAiText({ rawText }: { rawText: string }) {
             elements.push(
               <h3
                 key={`h3-${bIdx}-${i}`}
-                className="pt-1 text-base font-bold text-emerald-200 sm:text-lg"
+                className="pt-1 text-base font-bold text-emerald-300 sm:text-lg"
               >
                 {renderInlineFormatted(trimmed.replace(/^##\s+/, ''))}
               </h3>
@@ -384,27 +451,6 @@ function FormattedAiText({ rawText }: { rawText: string }) {
   );
 }
 
-function buildSmartAutoTitle(
-  messages: readonly AiChatMessageItem[],
-  replyText?: string
-): string {
-  if (replyText) {
-    const firstLine = formatChatText(replyText)
-      .split('\n')
-      .map((line) => line.replace(/^[#*\-\d.)\s]+/, '').trim())
-      .find((line) => line.length >= 4);
-    if (firstLine) {
-      const cleaned = firstLine.replace(/[*_`]+/g, '').trim();
-      if (cleaned.length > 0) {
-        return cleaned.length > 36
-          ? `${cleaned.slice(0, 36).trim()}…`
-          : cleaned;
-      }
-    }
-  }
-  return deriveChatTitleFromMessages(messages);
-}
-
 function readCachedUserId(): string | null {
   try {
     const raw = window.localStorage.getItem(CACHED_ACTIVE_USER_KEY);
@@ -415,6 +461,42 @@ function readCachedUserId(): string | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+function loadTabSnapshot(expectedUserKey: string): TabSessionSnapshot | null {
+  try {
+    const raw = window.sessionStorage.getItem(TAB_SNAPSHOT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TabSessionSnapshot;
+    if (
+      !parsed ||
+      parsed.userKey !== expectedUserKey ||
+      !parsed.draftSession ||
+      typeof parsed.draftSession.id !== 'string' ||
+      typeof parsed.activeSessionId !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      userKey: parsed.userKey,
+      draftSession: parsed.draftSession,
+      activeSessionId: parsed.activeSessionId,
+      showStartMenu: Boolean(parsed.showStartMenu),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveTabSnapshot(snapshot: TabSessionSnapshot): void {
+  try {
+    window.sessionStorage.setItem(
+      TAB_SNAPSHOT_STORAGE_KEY,
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // ignore
   }
 }
 
@@ -669,46 +751,47 @@ function InteractiveQuizBlock({
 export default function AiAssistant() {
   const providers = useMemo(() => getAvailableAiProviders(), []);
   const defaultProvider = useMemo(() => loadSelectedAiProvider(), []);
+  const initialUserId = useMemo(() => readCachedUserId(), []);
+  const initialUserKey = initialUserId || 'guest';
 
-  const [userId, setUserId] = useState<string | null>(() => readCachedUserId());
-  const [sessions, setSessions] = useState<AiChatSession[]>(() => {
-    const initialUid = readCachedUserId();
-    const cached = loadLocalAiChatSessions(initialUid);
-    return cached.length > 0
-      ? cached
-      : [createNewAiChatSession(defaultProvider)];
-  });
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
-    const initialUid = readCachedUserId();
-    const cached = loadLocalAiChatSessions(initialUid);
-    return cached[0]?.id || '';
-  });
-
-  const [showStartMenu, setShowStartMenu] = useState<boolean>(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      return false;
-    }
-    return true;
-  });
-
-  const resolvedActiveSessionId = useMemo(() => {
-    if (sessions.length === 0) return '';
-    return sessions.some((s) => s.id === activeSessionId)
-      ? activeSessionId
-      : sessions[0].id;
-  }, [sessions, activeSessionId]);
-
-  const activeSession = useMemo(
-    () =>
-      sessions.find((s) => s.id === resolvedActiveSessionId) ?? sessions[0],
-    [sessions, resolvedActiveSessionId]
+  const initialSnapshot = useMemo(
+    () => loadTabSnapshot(initialUserKey),
+    [initialUserKey]
   );
+
+  const [initialDraftPrompt] = useState<string>(() => consumePendingAiPrompt());
+
+  const [userId, setUserId] = useState<string | null>(initialUserId);
+  const [savedSessions, setSavedSessions] = useState<AiChatSession[]>(() =>
+    loadLocalAiChatSessions(initialUserId).filter(isPersistableChatSession)
+  );
+
+  const [draftSession, setDraftSession] = useState<AiChatSession>(
+    () => initialSnapshot?.draftSession ?? createNewAiChatSession(defaultProvider)
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string>(
+    () => initialSnapshot?.activeSessionId ?? draftSession.id
+  );
+
+  const [showStartMenu, setShowStartMenu] = useState<boolean>(() =>
+    initialDraftPrompt ? false : (initialSnapshot?.showStartMenu ?? true)
+  );
+
+  const activeSession = useMemo(() => {
+    if (draftSession.id === activeSessionId) {
+      return draftSession;
+    }
+    return (
+      savedSessions.find((s) => s.id === activeSessionId) ?? draftSession
+    );
+  }, [draftSession, activeSessionId, savedSessions]);
 
   const currentProvider: AiProviderId =
     activeSession?.provider ?? defaultProvider;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'provider' | 'history'>('history');
+  const [popoverTopPx, setPopoverTopPx] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
@@ -718,12 +801,15 @@ export default function AiAssistant() {
   );
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState<string>(() => initialDraftPrompt);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -733,6 +819,73 @@ export default function AiAssistant() {
   const voiceFinalChunksRef = useRef<string[]>([]);
 
   const isSpeechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
+
+  useEffect(() => {
+    if (!initialDraftPrompt) return;
+    const timer = window.setTimeout(() => {
+      promptInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [initialDraftPrompt]);
+
+  useEffect(() => {
+    saveTabSnapshot({
+      userKey: userId || 'guest',
+      draftSession,
+      activeSessionId,
+      showStartMenu,
+    });
+  }, [userId, draftSession, activeSessionId, showStartMenu]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+
+    const updatePopoverPosition = () => {
+      const containerEl = containerRef.current;
+      const controlsEl = controlsRef.current;
+      if (!containerEl || !controlsEl) return;
+
+      const cRect = containerEl.getBoundingClientRect();
+      const kRect = controlsEl.getBoundingClientRect();
+      const desiredTop = kRect.top - cRect.top;
+      const maxTop = Math.max(0, cRect.height - 260);
+      const clampedTop = Math.max(0, Math.min(desiredTop, maxTop));
+      setPopoverTopPx(clampedTop);
+    };
+
+    updatePopoverPosition();
+    window.addEventListener('scroll', updatePopoverPosition, { passive: true });
+    window.addEventListener('resize', updatePopoverPosition);
+
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        popoverRef.current?.contains(target) ||
+        controlsRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSettingsOpen(false);
+      setConfirmDeleteChatId(null);
+    };
+
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSettingsOpen(false);
+        setConfirmDeleteChatId(null);
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('scroll', updatePopoverPosition);
+      window.removeEventListener('resize', updatePopoverPosition);
+      document.removeEventListener('pointerdown', handleOutsidePointerDown);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [settingsOpen]);
 
   useEffect(() => {
     return () => {
@@ -745,54 +898,54 @@ export default function AiAssistant() {
   useEffect(() => {
     let active = true;
 
-    const hydrateForUser = async (uid: string | null) => {
+    const hydrateForUser = async (
+      uid: string | null,
+      accountChanged: boolean
+    ) => {
       setUserId(uid);
-      const localList = loadLocalAiChatSessions(uid);
-      const initialList =
-        localList.length > 0
-          ? localList
-          : [createNewAiChatSession(loadSelectedAiProvider())];
+      if (accountChanged) {
+        try {
+          window.sessionStorage.removeItem(TAB_SNAPSHOT_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        const fresh = createNewAiChatSession(loadSelectedAiProvider());
+        setDraftSession(fresh);
+        setActiveSessionId(fresh.id);
+        setShowStartMenu(true);
+      }
 
-      if (!active) return;
-      setSessions(initialList);
-      setActiveSessionId((prev) =>
-        initialList.some((s) => s.id === prev) ? prev : initialList[0].id
+      const localList = loadLocalAiChatSessions(uid).filter(
+        isPersistableChatSession
       );
+      if (!active) return;
+      setSavedSessions(localList);
 
-      const synced = await syncAiChatSessions(uid, initialList);
+      const synced = await syncAiChatSessions(uid, localList);
       if (!active) return;
-      const finalList =
-        synced.length > 0
-          ? synced
-          : [createNewAiChatSession(loadSelectedAiProvider())];
-      setSessions(finalList);
-      setActiveSessionId((prev) =>
-        finalList.some((s) => s.id === prev) ? prev : finalList[0].id
-      );
+      setSavedSessions(synced.filter(isPersistableChatSession));
     };
 
-    void resolveSupabaseUserId(readCachedUserId()).then(hydrateForUser);
+    void resolveSupabaseUserId(initialUserId).then((resolved) =>
+      hydrateForUser(resolved, Boolean(resolved && resolved !== initialUserId))
+    );
 
     const authSub = supabase?.auth.onAuthStateChange((_event, session) => {
-      void hydrateForUser(session?.user?.id ?? readCachedUserId());
+      const nextUid = session?.user?.id ?? readCachedUserId();
+      void hydrateForUser(nextUid, Boolean(nextUid && nextUid !== userId));
     });
 
     return () => {
       active = false;
       authSub?.data.subscription.unsubscribe();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const isNearBottom = (el: HTMLDivElement) =>
-    el.scrollHeight - el.scrollTop - el.clientHeight < 120;
 
   useEffect(() => {
     const el = chatScrollRef.current;
     if (!el) return;
-
-    if (showStartMenu || isLoading || isNearBottom(el)) {
-      el.scrollTop = el.scrollHeight;
-    }
+    el.scrollTop = el.scrollHeight;
   }, [activeSession?.messages.length, isLoading, showStartMenu]);
 
   const stopVoiceRecording = (focusInputAfter = false) => {
@@ -849,7 +1002,10 @@ export default function AiAssistant() {
       if (voiceManualStopRef.current || event?.error === 'aborted') {
         return;
       }
-      if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+      if (
+        event?.error === 'not-allowed' ||
+        event?.error === 'service-not-allowed'
+      ) {
         voiceManualStopRef.current = true;
         recognitionRef.current = null;
         setIsRecording(false);
@@ -929,15 +1085,30 @@ export default function AiAssistant() {
     }
   };
 
-  const commitSessions = (
-    nextSessions: AiChatSession[],
-    touchedSession?: AiChatSession
+  const persistSessionIfValid = (
+    session: AiChatSession,
+    baseList: readonly AiChatSession[]
   ) => {
-    const sorted = [...nextSessions].sort((a, b) => b.updatedAt - a.updatedAt);
-    setSessions(sorted);
-    saveLocalAiChatSessions(userId, sorted);
-    if (touchedSession && userId) {
-      void upsertAiChatSessionToSupabase(userId, touchedSession);
+    if (!isPersistableChatSession(session)) {
+      if (draftSession.id === session.id) {
+        setDraftSession(session);
+      }
+      return;
+    }
+
+    const existsInSaved = baseList.some((s) => s.id === session.id);
+    const nextList = (
+      existsInSaved
+        ? baseList.map((s) => (s.id === session.id ? session : s))
+        : [session, ...baseList]
+    )
+      .filter(isPersistableChatSession)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+
+    setSavedSessions(nextList);
+    saveLocalAiChatSessions(userId, nextList);
+    if (userId) {
+      void upsertAiChatSessionToSupabase(userId, session);
     }
   };
 
@@ -946,20 +1117,18 @@ export default function AiAssistant() {
     if (settingsOpen && drawerTab === tab) {
       setSettingsOpen(false);
     } else {
+      const containerEl = containerRef.current;
+      const controlsEl = controlsRef.current;
+      if (containerEl && controlsEl) {
+        const cRect = containerEl.getBoundingClientRect();
+        const kRect = controlsEl.getBoundingClientRect();
+        const desiredTop = kRect.top - cRect.top;
+        const maxTop = Math.max(0, cRect.height - 260);
+        setPopoverTopPx(Math.max(0, Math.min(desiredTop, maxTop)));
+      }
       setDrawerTab(tab);
       setSettingsOpen(true);
     }
-  };
-
-  const handleToggleSettingsFromAllChats = () => {
-    setConfirmDeleteChatId(null);
-    setSettingsOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setDrawerTab('history');
-      }
-      return next;
-    });
   };
 
   const applyProviderChange = (
@@ -976,26 +1145,28 @@ export default function AiAssistant() {
       provider: nextProvider,
       updatedAt: updatedAtMs,
     };
-    const nextList = sessions.map((s) =>
-      s.id === updatedSession.id ? updatedSession : s
-    );
-    commitSessions(nextList, updatedSession);
+
+    if (draftSession.id === updatedSession.id) {
+      setDraftSession(updatedSession);
+    }
+    if (isPersistableChatSession(updatedSession)) {
+      persistSessionIfValid(updatedSession, savedSessions);
+    }
   };
 
   const handleCreateNewChat = () => {
     if (isLoading) return;
     stopVoiceRecording(false);
     const fresh = createNewAiChatSession(currentProvider);
-    const nextList = [fresh, ...sessions];
+    setDraftSession(fresh);
     setActiveSessionId(fresh.id);
-    setShowStartMenu(false);
+    setShowStartMenu(true);
     setEditingChatId(null);
     setConfirmDeleteChatId(null);
     setSettingsOpen(false);
     setAttachments([]);
     setInput('');
     setError(null);
-    commitSessions(nextList, fresh);
   };
 
   const handleQuickPreset = (
@@ -1005,13 +1176,12 @@ export default function AiAssistant() {
     if (isLoading) return;
     stopVoiceRecording(false);
     const fresh = createNewAiChatSession(currentProvider);
-    const nextList = [fresh, ...sessions];
+    setDraftSession(fresh);
     setActiveSessionId(fresh.id);
     setShowStartMenu(false);
     setSettingsOpen(false);
     setError(null);
     setInput(presetText);
-    commitSessions(nextList, fresh);
 
     if (options?.openFilePicker) {
       window.setTimeout(() => {
@@ -1030,20 +1200,18 @@ export default function AiAssistant() {
       setEditingChatId(null);
     }
     setConfirmDeleteChatId(null);
-    const remaining = sessions.filter((s) => s.id !== targetId);
+
+    const remaining = savedSessions.filter((s) => s.id !== targetId);
+    setSavedSessions(remaining);
+    saveLocalAiChatSessions(userId, remaining);
     void deleteAiChatSessionFromSupabase(userId, targetId);
 
-    if (remaining.length === 0) {
-      const replacement = createNewAiChatSession(currentProvider);
-      setActiveSessionId(replacement.id);
-      commitSessions([replacement], replacement);
-      return;
+    if (activeSessionId === targetId) {
+      const fresh = createNewAiChatSession(currentProvider);
+      setDraftSession(fresh);
+      setActiveSessionId(fresh.id);
+      setShowStartMenu(true);
     }
-
-    if (resolvedActiveSessionId === targetId) {
-      setActiveSessionId(remaining[0].id);
-    }
-    commitSessions(remaining);
   };
 
   const handleCopyMessage = async (msgId: string, rawText: string) => {
@@ -1066,11 +1234,13 @@ export default function AiAssistant() {
   };
 
   const saveRenameChat = (chatId: string, updatedAtMs: number) => {
-    const trimmed = editingTitleValue.replace(/\s+/g, ' ').trim();
+    const trimmed = sanitizeChatTitle(editingTitleValue);
     setEditingChatId(null);
     if (!trimmed) return;
 
-    const target = sessions.find((s) => s.id === chatId);
+    const target =
+      savedSessions.find((s) => s.id === chatId) ??
+      (draftSession.id === chatId ? draftSession : null);
     if (!target) return;
 
     const updated: AiChatSession = {
@@ -1078,8 +1248,11 @@ export default function AiAssistant() {
       title: trimmed,
       updatedAt: updatedAtMs,
     };
-    const nextList = sessions.map((s) => (s.id === chatId ? updated : s));
-    commitSessions(nextList, updated);
+
+    if (draftSession.id === chatId) {
+      setDraftSession(updated);
+    }
+    persistSessionIfValid(updated, savedSessions);
   };
 
   const handleRenameKeyDown = (
@@ -1203,26 +1376,23 @@ export default function AiAssistant() {
     };
 
     const messagesWithUser = [...baseSession.messages, userMsg];
-    const updatedTitle =
-      baseSession.title === 'Новый чат'
-        ? buildSmartAutoTitle(messagesWithUser)
-        : baseSession.title;
+    const hasCustomTitle =
+      Boolean(baseSession.title) && baseSession.title !== 'Новый чат';
 
     const sessionWithUser: AiChatSession = {
       ...baseSession,
-      title: updatedTitle,
+      title: hasCustomTitle ? baseSession.title : 'Новый чат',
       messages: messagesWithUser,
       updatedAt: sentTime,
     };
 
-    const nextAfterUser = sessions.some((s) => s.id === sessionWithUser.id)
-      ? sessions.map((s) =>
-          s.id === sessionWithUser.id ? sessionWithUser : s
-        )
-      : [sessionWithUser, ...sessions];
-
     setActiveSessionId(sessionWithUser.id);
-    commitSessions(nextAfterUser, sessionWithUser);
+    if (draftSession.id === sessionWithUser.id) {
+      setDraftSession(sessionWithUser);
+    }
+    if (isPersistableChatSession(sessionWithUser)) {
+      persistSessionIfValid(sessionWithUser, savedSessions);
+    }
 
     if (typeof textToSend !== 'string') {
       setInput('');
@@ -1262,24 +1432,22 @@ export default function AiAssistant() {
       };
 
       const finalMessages = [...messagesWithUser, assistantMsg];
-      const shouldAutoName =
-        sessionWithUser.title === 'Новый чат' ||
-        sessionWithUser.title ===
-          deriveChatTitleFromMessages(messagesWithUser);
+      const aiTitle = sanitizeChatTitle(result.title);
+      const nextTitle = hasCustomTitle
+        ? sessionWithUser.title
+        : aiTitle || 'Диалог без названия';
 
       const finalSession: AiChatSession = {
         ...sessionWithUser,
-        title: shouldAutoName
-          ? buildSmartAutoTitle(finalMessages, result.reply)
-          : sessionWithUser.title,
+        title: nextTitle,
         messages: finalMessages,
         updatedAt: replyTime,
       };
 
-      const nextFinalList = nextAfterUser.map((s) =>
-        s.id === finalSession.id ? finalSession : s
-      );
-      commitSessions(nextFinalList, finalSession);
+      if (draftSession.id === finalSession.id) {
+        setDraftSession(finalSession);
+      }
+      persistSessionIfValid(finalSession, savedSessions);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Не удалось получить ответ от ИИ.'
@@ -1289,43 +1457,14 @@ export default function AiAssistant() {
     }
   };
 
-  useEffect(() => {
-    let cancelled = false;
-    let cleanDraft = '';
-
-    try {
-      const draft = window.localStorage.getItem(AI_DRAFT_PROMPT_STORAGE_KEY);
-      if (typeof draft === 'string' && draft.trim()) {
-        cleanDraft = draft.trim();
-        window.localStorage.removeItem(AI_DRAFT_PROMPT_STORAGE_KEY);
-      }
-    } catch {
-      // ignore
-    }
-
-    if (!cleanDraft) return;
-
-    const timerId = window.setTimeout(() => {
-      if (cancelled) return;
-      setShowStartMenu(false);
-      void handleSend(cleanDraft, getNowMs());
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter((s) => {
+    if (!q) return savedSessions;
+    return savedSessions.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true;
       return s.messages.some((m) => m.text.toLowerCase().includes(q));
     });
-  }, [sessions, searchQuery]);
+  }, [savedSessions, searchQuery]);
 
   const messagesToRender = activeSession?.messages ?? [];
   const lastAssistantMsgId = useMemo(() => {
@@ -1340,78 +1479,93 @@ export default function AiAssistant() {
   const currentProviderLabel =
     providers.find((p) => p.id === currentProvider)?.label ?? currentProvider;
 
+  const activeHeaderTitle =
+    activeSession?.title && activeSession.title !== 'Новый чат'
+      ? activeSession.title
+      : '';
+
+  const renderControlButtons = () => (
+    <div
+      ref={controlsRef}
+      className="flex items-center gap-1.5 rounded-xl border border-slate-800/80 bg-slate-900/75 p-1 md:flex-col md:p-1.5"
+    >
+      <button
+        type="button"
+        onClick={() => openDrawer('history')}
+        aria-expanded={settingsOpen && drawerTab === 'history'}
+        title="История чатов"
+        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
+          settingsOpen && drawerTab === 'history'
+            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+        }`}
+      >
+        <History className="h-4 w-4" />
+      </button>
+
+      <button
+        type="button"
+        onClick={handleCreateNewChat}
+        title="Новый чат"
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-800/80 bg-slate-950/60 text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+      >
+        <MessageSquarePlus className="h-4 w-4" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => openDrawer('provider')}
+        aria-expanded={settingsOpen && drawerTab === 'provider'}
+        title="Выбор модели"
+        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
+          settingsOpen && drawerTab === 'provider'
+            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+        }`}
+      >
+        <Settings className="h-4 w-4" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setShowStartMenu((prev) => !prev)}
+        title={showStartMenu ? 'Скрыть меню сценариев' : 'С чего начнём'}
+        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
+          showStartMenu
+            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+            : 'border-slate-800/80 bg-slate-950/60 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+        }`}
+      >
+        <Sparkles className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
   return (
-    <div className="mx-auto flex h-[calc(100dvh-3.75rem)] w-full max-w-5xl flex-col gap-2 sm:h-[calc(100dvh-5.5rem)] sm:gap-3">
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <h1 className="text-lg font-bold leading-none tracking-tight text-white sm:text-xl">
-          Priority AI
-        </h1>
+    <div
+      ref={containerRef}
+      className="mx-auto flex w-full max-w-5xl flex-col gap-3 pb-28"
+    >
+      <div className="flex w-full items-center justify-between gap-2 px-0.5 md:hidden">
+        {renderControlButtons()}
+        {activeHeaderTitle && !showStartMenu && (
+          <span className="max-w-[180px] truncate text-xs text-slate-400">
+            {activeHeaderTitle}
+          </span>
+        )}
       </div>
 
-      <div className="relative flex min-h-0 w-full flex-1 flex-col gap-2">
-        {/* Прозрачная панель в чате (в стиле верхней шапки), не сдвигает сообщения */}
-        <div className="sticky top-0 z-20 flex w-full items-center justify-between gap-2 rounded-xl bg-gradient-to-b from-slate-950/90 via-slate-950/60 to-transparent px-1 py-1.5 backdrop-blur-md">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openDrawer('history')}
-              aria-expanded={settingsOpen && drawerTab === 'history'}
-              title="История чатов"
-              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
-                settingsOpen && drawerTab === 'history'
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-800/70 bg-slate-950/45 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
-              }`}
-            >
-              <History className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCreateNewChat}
-              title="Новый чат"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-800/70 bg-slate-950/45 text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
-            >
-              <MessageSquarePlus className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openDrawer('provider')}
-              aria-expanded={settingsOpen && drawerTab === 'provider'}
-              title="Выбор модели"
-              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
-                settingsOpen && drawerTab === 'provider'
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-800/70 bg-slate-950/45 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
-              }`}
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowStartMenu((prev) => !prev)}
-              title={showStartMenu ? 'Скрыть меню сценариев' : 'Меню сценариев'}
-              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
-                showStartMenu
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-800/70 bg-slate-950/45 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
-              }`}
-            >
-              <Sparkles className="h-4 w-4" />
-            </button>
-          </div>
-
-          {activeSession && !showStartMenu && (
-            <span className="max-w-[150px] truncate text-xs text-slate-400 sm:max-w-xs">
-              {activeSession.title}
-            </span>
-          )}
-        </div>
+      <div className="relative flex w-full flex-col gap-3 md:flex-row md:items-start md:gap-4">
+        <aside className="hidden shrink-0 md:sticky md:top-20 md:block">
+          {renderControlButtons()}
+        </aside>
 
         {settingsOpen && (
-          <div className="absolute top-11 left-1 z-30 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-slate-700/90 bg-slate-900/95 p-3 shadow-2xl shadow-black/60 backdrop-blur-md">
+          <div
+            ref={popoverRef}
+            style={{ top: `${popoverTopPx}px` }}
+            className="absolute left-1 z-30 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-slate-700/90 bg-slate-900/95 p-3 shadow-2xl shadow-black/60 backdrop-blur-md md:left-14"
+          >
             <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
               <div className="flex items-center gap-1">
                 <button
@@ -1502,10 +1656,10 @@ export default function AiAssistant() {
                   )}
                 </div>
 
-                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                <div className="max-h-56 space-y-1.5 overflow-y-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {filteredSessions.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-slate-800 p-3 text-center text-xs text-slate-500">
-                      Ничего не найдено
+                      Сохранённых чатов пока нет
                     </p>
                   ) : (
                     filteredSessions.map((chatItem) => {
@@ -1627,295 +1781,224 @@ export default function AiAssistant() {
           </div>
         )}
 
-        {showStartMenu ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5 sm:p-5">
-            <div className="space-y-3.5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>Меню • {currentProviderLabel}</span>
-                  </span>
-                  <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
-                    С чего начнём?
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                    Выбери сценарий, открой чат или сразу напиши запрос внизу.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Закрыть меню"
-                  onClick={() => setShowStartMenu(false)}
-                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-950/70 text-slate-400 transition hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleQuickPreset(
-                      'Разбери тему простыми словами, по шагам и без воды: '
-                    )
-                  }
-                  className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
-                >
-                  <BookOpen className="h-5 w-5 text-emerald-400" />
+        <div className="min-w-0 flex-1">
+          {showStartMenu ? (
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5 sm:p-5">
+              <div className="space-y-3.5">
+                <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-white sm:text-sm">
-                      Разобрать тему
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      Понятный разбор теории или задачи
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{currentProviderLabel}</span>
+                    </span>
+                    <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
+                      С чего начнём?
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+                      Выбери сценарий или сразу напиши запрос в строке внизу.
                     </p>
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleQuickPreset(
-                      'Сделай короткий тест по теме с вариантами ответа и пояснениями: '
-                    )
-                  }
-                  className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
-                >
-                  <FileQuestion className="h-5 w-5 text-emerald-400" />
-                  <div>
-                    <p className="text-xs font-semibold text-white sm:text-sm">
-                      Мини-тест
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      Проверка знаний и карточки
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleQuickPreset('', { openFilePicker: true })
-                  }
-                  className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
-                >
-                  <ImagePlus className="h-5 w-5 text-emerald-400" />
-                  <div>
-                    <p className="text-xs font-semibold text-white sm:text-sm">
-                      Загрузить фото
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      Расписание, конспект или ДЗ
-                    </p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-2 border-t border-slate-800/80 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCreateNewChat}
-                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
-                >
-                  <MessageSquarePlus className="h-4 w-4" />
-                  <span>Новый диалог</span>
-                </button>
-
-                {activeSession && (
                   <button
                     type="button"
+                    aria-label="Закрыть меню"
                     onClick={() => setShowStartMenu(false)}
-                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-600"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-950/70 text-slate-400 transition hover:text-white"
                   >
-                    <History className="h-4 w-4 text-slate-400" />
-                    <span className="max-w-[180px] truncate">
-                      Открыть: {activeSession.title}
-                    </span>
+                    <X className="h-4 w-4" />
                   </button>
-                )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleQuickPreset(
+                        'Разбери тему простыми словами, по шагам и без воды: '
+                      )
+                    }
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                  >
+                    <BookOpen className="h-5 w-5 text-emerald-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-white sm:text-sm">
+                        Разобрать тему
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Понятный разбор теории или задачи
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleQuickPreset(
+                        'Сделай короткий тест по теме с вариантами ответа и пояснениями: '
+                      )
+                    }
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                  >
+                    <FileQuestion className="h-5 w-5 text-emerald-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-white sm:text-sm">
+                        Мини-тест
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Проверка знаний и карточки
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleQuickPreset('', { openFilePicker: true })
+                    }
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-950"
+                  >
+                    <ImagePlus className="h-5 w-5 text-emerald-400" />
+                    <div>
+                      <p className="text-xs font-semibold text-white sm:text-sm">
+                        Загрузить фото
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Расписание, конспект или ДЗ
+                      </p>
+                    </div>
+                  </button>
+                </div>
               </div>
-
-              <button
-                type="button"
-                aria-expanded={settingsOpen}
-                onClick={handleToggleSettingsFromAllChats}
-                className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                  settingsOpen
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white'
-                }`}
-              >
-                <span>Все чаты ({sessions.length})</span>
-              </button>
             </div>
-          </div>
-        ) : (
-          <div
-            ref={chatScrollRef}
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5 sm:pr-1"
-          >
-            {messagesToRender.map((msg) => {
-              const isLastAssistant =
-                msg.role === 'assistant' && msg.id === lastAssistantMsgId;
-              const isCopied = copiedMsgId === msg.id;
+          ) : (
+            <div ref={chatScrollRef} className="w-full space-y-4 py-1">
+              {messagesToRender.map((msg) => {
+                const isLastAssistant =
+                  msg.role === 'assistant' && msg.id === lastAssistantMsgId;
+                const isCopied = copiedMsgId === msg.id;
 
-              if (msg.role === 'assistant' && msg.quiz) {
-                return (
-                  <div key={msg.id} className="w-full space-y-2.5">
-                    {msg.text.trim() && (
-                      <div className="w-full rounded-2xl border border-slate-800/90 bg-slate-900/75 p-3.5 text-sm leading-relaxed text-slate-200 sm:p-4">
-                        <FormattedAiText rawText={msg.text} />
-                      </div>
-                    )}
+                if (msg.role === 'assistant') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="w-full py-1 text-sm leading-relaxed text-slate-200"
+                    >
+                      <FormattedAiText rawText={msg.text} />
 
-                    <InteractiveQuizBlock
-                      quiz={msg.quiz}
-                      disabled={isLoading}
-                      onRequestFeedback={(feedbackPrompt) => {
-                        void handleSend(feedbackPrompt, getNowMs());
-                      }}
-                      onCreatedFlashcards={(count) => {
-                        setError(null);
-                        const active = sessions.find(
-                          (s) => s.id === resolvedActiveSessionId
-                        );
-                        if (!active) return;
-                        const updated: AiChatSession = {
-                          ...active,
-                          updatedAt: getNowMs(),
-                        };
-                        commitSessions(
-                          sessions.map((s) =>
-                            s.id === updated.id ? updated : s
-                          ),
-                          updated
-                        );
-                        void count;
-                      }}
-                    />
-
-                    {isLastAssistant && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleCopyMessage(msg.id, msg.text)
-                          }
-                          className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="h-4 w-4 text-emerald-400" />
-                              <span className="text-emerald-300">
-                                Скопировано
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-4 w-4" />
-                              <span>Копировать</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-
-              return (
-                <div
-                  key={msg.id}
-                  className={`rounded-2xl p-3.5 text-sm leading-relaxed sm:p-4 ${
-                    msg.role === 'user'
-                      ? 'ml-auto max-w-[92%] border border-emerald-500/30 bg-emerald-500/10 text-emerald-50 sm:max-w-2xl'
-                      : 'mr-auto w-full border border-slate-800/90 bg-slate-900/75 text-slate-200 sm:max-w-4xl'
-                  }`}
-                >
-                  {msg.images && msg.images.length > 0 && (
-                    <div className="mb-2.5 flex flex-wrap gap-2">
-                      {msg.images.map((img, idx) => (
-                        <div
-                          key={`${msg.id}-img-${idx}`}
-                          className="overflow-hidden rounded-xl border border-emerald-500/20 bg-slate-950/60"
-                        >
-                          <img
-                            src={img.previewUrl}
-                            alt={img.fileName || `Фото ${idx + 1}`}
-                            className="max-h-44 w-auto object-contain sm:max-h-48"
+                      {msg.quiz && (
+                        <div className="mt-3">
+                          <InteractiveQuizBlock
+                            quiz={msg.quiz}
+                            disabled={isLoading}
+                            onRequestFeedback={(feedbackPrompt) => {
+                              void handleSend(feedbackPrompt, getNowMs());
+                            }}
+                            onCreatedFlashcards={(count) => {
+                              setError(null);
+                              if (
+                                activeSession &&
+                                isPersistableChatSession(activeSession)
+                              ) {
+                                const updated: AiChatSession = {
+                                  ...activeSession,
+                                  updatedAt: getNowMs(),
+                                };
+                                persistSessionIfValid(updated, savedSessions);
+                              }
+                              void count;
+                            }}
                           />
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
 
-                  {msg.role === 'assistant' ? (
-                    <FormattedAiText rawText={msg.text} />
-                  ) : (
+                      {msg.appliedLogs && msg.appliedLogs.length > 0 && (
+                        <div className="mt-3 space-y-1.5 border-t border-slate-800/80 pt-2.5 text-xs text-emerald-300">
+                          {msg.appliedLogs.map((log, idx) => (
+                            <div key={idx} className="flex items-start gap-1.5">
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                              <span>{log}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {isLastAssistant && (
+                        <div className="mt-2 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyMessage(msg.id, msg.text)
+                            }
+                            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="h-4 w-4 text-emerald-400" />
+                                <span className="text-emerald-300">
+                                  Скопировано
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-4 w-4" />
+                                <span>Копировать</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={msg.id}
+                    className="ml-auto max-w-[92%] rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-sm leading-relaxed text-emerald-50 sm:max-w-2xl sm:p-4"
+                  >
+                    {msg.images && msg.images.length > 0 && (
+                      <div className="mb-2.5 flex flex-wrap gap-2">
+                        {msg.images.map((img, idx) => (
+                          <div
+                            key={`${msg.id}-img-${idx}`}
+                            className="overflow-hidden rounded-xl border border-emerald-500/20 bg-slate-950/60"
+                          >
+                            <img
+                              src={img.previewUrl}
+                              alt={img.fileName || `Фото ${idx + 1}`}
+                              className="max-h-44 w-auto object-contain sm:max-h-48"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <p className="whitespace-pre-wrap break-words">
                       {formatChatText(msg.text)}
                     </p>
-                  )}
+                  </div>
+                );
+              })}
 
-                  {msg.appliedLogs && msg.appliedLogs.length > 0 && (
-                    <div className="mt-3 space-y-1.5 border-t border-slate-800/80 pt-2.5 text-xs text-emerald-300">
-                      {msg.appliedLogs.map((log, idx) => (
-                        <div key={idx} className="flex items-start gap-1.5">
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                          <span>{log}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {isLastAssistant && (
-                    <div className="mt-3 flex justify-end border-t border-slate-800/60 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyMessage(msg.id, msg.text)}
-                        className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check className="h-4 w-4 text-emerald-400" />
-                            <span className="text-emerald-300">
-                              Скопировано
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-4 w-4" />
-                            <span>Копировать</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
+              {isLoading && (
+                <div className="flex items-center gap-2.5 py-1 text-xs text-slate-400">
+                  <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-emerald-400" />
+                  <span>Думаю...</span>
                 </div>
-              );
-            })}
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
-            {isLoading && (
-              <div className="mr-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-slate-800/90 bg-slate-900/75 p-3.5 text-xs text-slate-400">
-                <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-emerald-400" />
-                <span>Priority AI анализирует запрос...</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="w-full shrink-0 space-y-2">
+      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-800/80 bg-slate-950/90 px-2.5 py-2.5 backdrop-blur-md sm:px-6">
+        <div className="mx-auto w-full max-w-5xl space-y-2">
           {error && (
-            <p className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3.5 py-2 text-xs text-rose-300">
+            <p className="rounded-xl border border-rose-500/30 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-300">
               {error}
             </p>
           )}
 
-          <div className="w-full rounded-2xl border border-slate-800 bg-slate-900/90 p-2 shadow-lg shadow-black/30 sm:p-3">
+          <div className="w-full rounded-2xl border border-slate-800 bg-slate-900/95 p-2 shadow-xl shadow-black/45 sm:p-2.5">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((item) => (

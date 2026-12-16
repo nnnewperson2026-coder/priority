@@ -3,13 +3,19 @@ import {
   AlertTriangle,
   BookOpen,
   Calendar,
-  ChevronDown,
-  ChevronUp,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Flame,
   Plus,
+  Settings,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 import type {
   GradeEntry,
   HomeworkItem,
@@ -17,14 +23,37 @@ import type {
   PageId,
 } from '../types';
 import {
+  deleteHomeworkFromSupabase,
   HOMEWORK_STORAGE_KEY,
   resolveNextLessonDateForSubject,
+  resolveSupabaseUserId,
+  syncHomeworkWithSupabase,
+  upsertHomeworkToSupabase,
 } from '../services/aiAssistant';
 
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
+const SCHEDULE_STORAGE_KEY = 'priority_schedule_rb_v1';
+const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
+const HOMEWORK_SHOW_SATURDAY_KEY = 'priority_homework_show_saturday_v1';
+const HOMEWORK_SHOW_META_KEY = 'priority_homework_show_meta_v1';
+const CACHED_ACTIVE_USER_KEY = 'priority_active_user_v1';
 const DATA_SYNC_EVENT = 'priority:data-updated';
+const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
 const AI_DRAFT_PROMPT_STORAGE_KEY = 'priority_ai_draft_prompt_v1';
+
+const LEFT_PAGE_DAYS = ['Понедельник', 'Вторник', 'Среда'] as const;
+const RIGHT_PAGE_BASE_DAYS = ['Четверг', 'Пятница'] as const;
+const ALL_DIARY_DAYS = [
+  'Понедельник',
+  'Вторник',
+  'Среда',
+  'Четверг',
+  'Пятница',
+  'Суббота',
+] as const;
+
+type DiaryDayName = (typeof ALL_DIARY_DAYS)[number];
 
 interface SubjectEvalMeta {
   name: string;
@@ -32,28 +61,39 @@ interface SubjectEvalMeta {
   avgGrade: number | null;
 }
 
+interface LessonSlotEntry {
+  slotIndex: number;
+  subjectName: string;
+  isoDate: string;
+}
+
 interface HomeworkProps {
   onNavigate?: (page: PageId) => void;
 }
 
-function startAiBreakdownForHomework(
-  item: HomeworkItem,
-  onNavigate?: (page: PageId) => void
-): void {
-  if (!onNavigate) return;
-  const prompt = [
-    `Помоги разобрать домашнее задание без тупой зубрёжки.`,
-    `Предмет: ${item.subjectName}.`,
-    `Задание: ${item.task}.`,
-    `Объясни ключевые понятия простыми словами, дай краткий разбор шагов и задай 2–3 вопроса для самопроверки.`,
-  ].join(' ');
+let hwSeq = 0;
 
+function nextHomeworkTimestamp(): number {
+  hwSeq += 1;
+  return new Date().getTime() + hwSeq;
+}
+
+function createHomeworkId(stamp: number): string {
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `hw-${stamp}-${rand}`;
+}
+
+function readCachedUserId(): string | null {
   try {
-    window.localStorage.setItem(AI_DRAFT_PROMPT_STORAGE_KEY, prompt);
+    const raw = window.localStorage.getItem(CACHED_ACTIVE_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: unknown };
+    return typeof parsed.id === 'string' && parsed.id.trim()
+      ? parsed.id.trim()
+      : null;
   } catch {
-    // ignore
+    return null;
   }
-  onNavigate('ai');
 }
 
 function getTodayIso(): string {
@@ -64,6 +104,51 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatIsoFromDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getWeekDatesByDay(weekOffset: number): Record<DiaryDayName, string> {
+  const now = new Date();
+  const todayMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+  const jsDay = todayMidnight.getDay();
+  const diffToMonday = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday = new Date(todayMidnight);
+  monday.setDate(todayMidnight.getDate() + diffToMonday + weekOffset * 7);
+
+  const result = {} as Record<DiaryDayName, string>;
+  ALL_DIARY_DAYS.forEach((dayName, idx) => {
+    const dt = new Date(monday);
+    dt.setDate(monday.getDate() + idx);
+    result[dayName] = formatIsoFromDate(dt);
+  });
+  return result;
+}
+
+function formatShortRuDate(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const dt = new Date(`${isoDate}T00:00:00`);
+  return dt.toLocaleDateString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
+function formatMonthHeaderRu(weekDates: Record<DiaryDayName, string>): string {
+  const sampleIso = weekDates['Понедельник'];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sampleIso)) return 'Дневник';
+  const dt = new Date(`${sampleIso}T00:00:00`);
+  const monthName = dt.toLocaleDateString('ru-RU', { month: 'long' });
+  return `${monthName.charAt(0).toUpperCase() + monthName.slice(1)} · ${formatShortRuDate(weekDates['Понедельник'])}–${formatShortRuDate(weekDates['Суббота'])}`;
+}
+
 function daysUntil(dueDate: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 7;
   const today = new Date(`${getTodayIso()}T00:00:00`);
@@ -71,7 +156,48 @@ function daysUntil(dueDate: string): number {
   return Math.round((target.getTime() - today.getTime()) / 86_400_000);
 }
 
-function readActiveHomework(): HomeworkItem[] {
+function isAssessmentTask(taskText: string): boolean {
+  return /(контрольн|кр\b|самостоятельн|тест|диктант|экзамен|зач[ёе]т|лабораторн|проверочн)/i.test(
+    taskText
+  );
+}
+
+function buildSmartAiPrompt(item: HomeworkItem): string {
+  const diff = daysUntil(item.dueDate);
+  const isExamOrTest = isAssessmentTask(item.task);
+
+  let timePhrase = '';
+  if (diff === 0) timePhrase = 'уже сегодня';
+  else if (diff === 1) timePhrase = 'уже завтра';
+  else if (diff > 1) {
+    timePhrase = `через ${diff} дн. (${formatShortRuDate(item.dueDate) || item.dueDate})`;
+  }
+
+  const lead = isExamOrTest
+    ? `Подготовь меня${timePhrase ? ` (${timePhrase})` : ''}: у меня по предмету «${item.subjectName}» — «${item.task}».`
+    : `Помоги разобрать задание${timePhrase ? ` (${timePhrase})` : ''} по предмету «${item.subjectName}»: «${item.task}».`;
+
+  return [
+    lead,
+    'Разбери по полочкам простыми словами, дай ключевые правила/формулы/примеры и задай пару вопросов, чтобы я проверил себя.',
+  ].join(' ');
+}
+
+function startAiBreakdownForHomework(
+  item: HomeworkItem,
+  onNavigate?: (page: PageId) => void
+): void {
+  if (!onNavigate) return;
+  const prompt = buildSmartAiPrompt(item);
+  try {
+    window.localStorage.setItem(AI_DRAFT_PROMPT_STORAGE_KEY, prompt);
+  } catch {
+    // ignore
+  }
+  onNavigate('ai');
+}
+
+function readAllHomework(): HomeworkItem[] {
   try {
     const raw = window.localStorage.getItem(HOMEWORK_STORAGE_KEY);
     if (!raw) return [];
@@ -82,11 +208,54 @@ function readActiveHomework(): HomeworkItem[] {
         typeof item === 'object' &&
         item !== null &&
         typeof (item as HomeworkItem).id === 'string' &&
-        typeof (item as HomeworkItem).task === 'string' &&
-        !(item as HomeworkItem).completed
+        typeof (item as HomeworkItem).task === 'string'
     );
   } catch {
     return [];
+  }
+}
+
+function readScheduleByDay(): Record<DiaryDayName, string[]> {
+  const empty = Object.fromEntries(
+    ALL_DIARY_DAYS.map((d) => [d, [] as string[]])
+  ) as Record<DiaryDayName, string[]>;
+
+  try {
+    const raw = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    for (const day of ALL_DIARY_DAYS) {
+      const list = parsed?.[day];
+      if (Array.isArray(list)) {
+        empty[day] = list.map((x) => (typeof x === 'string' ? x.trim() : ''));
+      }
+    }
+    return empty;
+  } catch {
+    return empty;
+  }
+}
+
+function readDefaultSaturdayEnabled(): boolean {
+  try {
+    const savedOverride = window.localStorage.getItem(
+      HOMEWORK_SHOW_SATURDAY_KEY
+    );
+    if (savedOverride === 'true') return true;
+    if (savedOverride === 'false') return false;
+    return window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function readShowMetaDefault(): boolean {
+  try {
+    const raw = window.localStorage.getItem(HOMEWORK_SHOW_META_KEY);
+    if (raw === null) return true;
+    return raw === 'true';
+  } catch {
+    return true;
   }
 }
 
@@ -173,84 +342,82 @@ function readSubjectsEvalMeta(): SubjectEvalMeta[] {
   }
 }
 
-function computePriorityScore(
+function evaluateSmartPriority(
   item: HomeworkItem,
   subjectsMeta: SubjectEvalMeta[]
-): { score: number; laggingGap: number } {
-  let score = 0;
-
-  if (item.priority === 'high') score += 45;
-  else if (item.priority === 'medium') score += 25;
-  else score += 10;
-
+): {
+  eligible: boolean;
+  score: number;
+  laggingGap: number;
+  reasonHint: string;
+} {
   const diff = daysUntil(item.dueDate);
-  if (diff < 0) score += 60;
-  else if (diff === 0) score += 45;
-  else if (diff === 1) score += 30;
-  else if (diff <= 3) score += 15;
+  if (item.completed || diff < 0) {
+    return { eligible: false, score: -999, laggingGap: 0, reasonHint: '' };
+  }
+
+  let score = 0;
+  const reasons: string[] = [];
 
   const subj = subjectsMeta.find(
     (s) => s.name.toLowerCase() === item.subjectName.trim().toLowerCase()
   );
 
   let laggingGap = 0;
-  if (
-    subj &&
-    typeof subj.avgGrade === 'number' &&
-    typeof subj.targetGrade === 'number' &&
-    subj.avgGrade < subj.targetGrade
-  ) {
-    laggingGap = Number((subj.targetGrade - subj.avgGrade).toFixed(1));
-    score += Math.min(35, Math.round(laggingGap * 15));
-  } else if (subj?.targetGrade && subj.targetGrade >= 8) {
-    score += 10;
+  const target = subj?.targetGrade ?? null;
+  const avg = subj?.avgGrade ?? null;
+
+  if (typeof avg === 'number' && typeof target === 'number') {
+    if (avg < target) {
+      laggingGap = Number((target - avg).toFixed(1));
+      score += Math.min(48, Math.round(laggingGap * 22));
+      reasons.push(`средний ${avg.toFixed(1)} при цели ${target}`);
+    } else if (avg >= target && avg >= 8) {
+      score -= 10;
+    }
+  } else if (typeof avg === 'number') {
+    if (avg < 7) {
+      laggingGap = Number((7 - avg).toFixed(1));
+      score += 28;
+      reasons.push(`средний балл ${avg.toFixed(1)}`);
+    } else if (avg >= 8.5) {
+      score -= 8;
+    }
   }
 
-  return { score, laggingGap };
-}
-
-function formatDiaryDayTitle(dueDate: string): {
-  title: string;
-  subtitle: string;
-  urgent: boolean;
-} {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-    return { title: 'Ближайший урок', subtitle: 'Без даты', urgent: false };
+  const isAssessment = isAssessmentTask(item.task);
+  if (isAssessment) {
+    score +=
+      laggingGap > 0 || avg === null || (typeof avg === 'number' && avg < 8)
+        ? 36
+        : 14;
+    reasons.push('контрольная / проверка знаний');
   }
-  const diff = daysUntil(dueDate);
-  const dateObj = new Date(`${dueDate}T00:00:00`);
-  const weekday = dateObj.toLocaleDateString('ru-RU', { weekday: 'long' });
-  const shortDate = dateObj.toLocaleDateString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-  });
-  const capWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
 
-  if (diff < 0) {
-    return {
-      title: `Просрочено • ${capWeekday}`,
-      subtitle: shortDate,
-      urgent: true,
-    };
-  }
   if (diff === 0) {
-    return {
-      title: `Сегодня • ${capWeekday}`,
-      subtitle: shortDate,
-      urgent: true,
-    };
+    score += 44;
+    reasons.push('срок сегодня');
+  } else if (diff === 1) {
+    score += 38;
+    reasons.push('завтра');
+  } else if (diff <= 3) {
+    score += 22;
+    reasons.push(`через ${diff} дн.`);
+  } else if (diff <= 7 && (laggingGap > 0 || isAssessment)) {
+    score += 18;
+    reasons.push(`через ${diff} дн., лучше начать заранее`);
+  } else {
+    score += 8;
   }
-  if (diff === 1) {
-    return {
-      title: `Завтра • ${capWeekday}`,
-      subtitle: shortDate,
-      urgent: true,
-    };
-  }
+
+  if (item.priority === 'high') score += 20;
+  else if (item.priority === 'medium') score += 10;
+
   return {
-    title: `${capWeekday}`,
-    subtitle: shortDate,
-    urgent: false,
+    eligible: true,
+    score,
+    laggingGap,
+    reasonHint: reasons.slice(0, 2).join(' · '),
   };
 }
 
@@ -259,45 +426,262 @@ const PRIORITY_BADGE: Record<
   { label: string; className: string }
 > = {
   high: {
-    label: 'Высокий',
+    label: 'Важно',
     className: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
   medium: {
-    label: 'Средний',
+    label: 'Обычно',
     className: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
   },
   low: {
-    label: 'Низкий',
+    label: 'Не срочно',
     className: 'border-slate-700 bg-slate-800/80 text-slate-300',
   },
 };
 
 export default function Homework({ onNavigate }: HomeworkProps) {
-  const [items, setItems] = useState<HomeworkItem[]>(() => readActiveHomework());
+  const initialUserId = useMemo(() => readCachedUserId(), []);
+  const [userId, setUserId] = useState<string | null>(initialUserId);
+
+  const [items, setItems] = useState<HomeworkItem[]>(() => readAllHomework());
   const [subjectsMeta, setSubjectsMeta] = useState<SubjectEvalMeta[]>(() =>
     readSubjectsEvalMeta()
   );
-  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [scheduleByDay, setScheduleByDay] = useState<
+    Record<DiaryDayName, string[]>
+  >(() => readScheduleByDay());
 
-  const [subjectName, setSubjectName] = useState('');
-  const [task, setTask] = useState('');
-  const [priority, setPriority] = useState<HomeworkPriority>('medium');
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [showSaturday, setShowSaturday] = useState<boolean>(() =>
+    readDefaultSaturdayEnabled()
+  );
+  const [showMetaBadges, setShowMetaBadges] = useState<boolean>(() =>
+    readShowMetaDefault()
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [rowDrafts, setRowDrafts] = useState<Record<string, string>>({});
+
+  const [customSubject, setCustomSubject] = useState('');
+  const [customTask, setCustomTask] = useState('');
+  const [customDay, setCustomDay] = useState<DiaryDayName>('Понедельник');
+  const [customPriority, setCustomPriority] =
+    useState<HomeworkPriority>('medium');
+  const [customFormOpen, setCustomFormOpen] = useState(false);
 
   const reloadFromStorage = useCallback(() => {
-    setItems(readActiveHomework());
+    setItems(readAllHomework());
     setSubjectsMeta(readSubjectsEvalMeta());
+    setScheduleByDay(readScheduleByDay());
+    try {
+      const override = window.localStorage.getItem(HOMEWORK_SHOW_SATURDAY_KEY);
+      if (override === null) {
+        setShowSaturday(
+          window.localStorage.getItem(SATURDAY_ENABLED_STORAGE_KEY) === 'true'
+        );
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
   useEffect(() => {
+    let active = true;
+
+    void resolveSupabaseUserId(initialUserId).then((resolvedUid) => {
+      if (!active) return;
+      if (resolvedUid) setUserId(resolvedUid);
+      void syncHomeworkWithSupabase(readAllHomework(), resolvedUid).then(
+        (synced) => {
+          if (active) setItems(synced);
+        }
+      );
+    });
+
+    const authSub = supabase?.auth.onAuthStateChange((_event, session) => {
+      const uid = session?.user?.id ?? readCachedUserId();
+      if (!active) return;
+      setUserId(uid);
+      void syncHomeworkWithSupabase(readAllHomework(), uid).then((synced) => {
+        if (active) setItems(synced);
+      });
+    });
+
+    return () => {
+      active = false;
+      authSub?.data.subscription.unsubscribe();
+    };
+  }, [initialUserId]);
+
+  useEffect(() => {
     window.addEventListener(DATA_SYNC_EVENT, reloadFromStorage);
+    window.addEventListener(SCHEDULE_HYDRATED_EVENT, reloadFromStorage);
     window.addEventListener('storage', reloadFromStorage);
     return () => {
       window.removeEventListener(DATA_SYNC_EVENT, reloadFromStorage);
+      window.removeEventListener(SCHEDULE_HYDRATED_EVENT, reloadFromStorage);
       window.removeEventListener('storage', reloadFromStorage);
     };
   }, [reloadFromStorage]);
 
-  const persistItems = useCallback((next: HomeworkItem[]) => {
+  const persistSingleItem = useCallback(
+    (nextAll: HomeworkItem[], targetItem: HomeworkItem) => {
+      setItems(nextAll);
+      try {
+        window.localStorage.setItem(
+          HOMEWORK_STORAGE_KEY,
+          JSON.stringify(nextAll)
+        );
+        window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+      } catch {
+        // ignore
+      }
+      void upsertHomeworkToSupabase(targetItem, userId);
+    },
+    [userId]
+  );
+
+  const handleToggleSaturdaySetting = (nextVal: boolean) => {
+    setShowSaturday(nextVal);
+    try {
+      window.localStorage.setItem(
+        HOMEWORK_SHOW_SATURDAY_KEY,
+        nextVal ? 'true' : 'false'
+      );
+      window.localStorage.setItem(
+        SATURDAY_ENABLED_STORAGE_KEY,
+        nextVal ? 'true' : 'false'
+      );
+      window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleMetaSetting = (nextVal: boolean) => {
+    setShowMetaBadges(nextVal);
+    try {
+      window.localStorage.setItem(
+        HOMEWORK_SHOW_META_KEY,
+        nextVal ? 'true' : 'false'
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const weekDates = useMemo(
+    () => getWeekDatesByDay(weekOffset),
+    [weekOffset]
+  );
+
+  const rightPageDays = useMemo<DiaryDayName[]>(() => {
+    return showSaturday
+      ? [...RIGHT_PAGE_BASE_DAYS, 'Суббота']
+      : [...RIGHT_PAGE_BASE_DAYS];
+  }, [showSaturday]);
+
+  const { matchedByRowKey, unmatchedItems } = useMemo(() => {
+    const byRow = new Map<string, HomeworkItem[]>();
+    const claimedIds = new Set<string>();
+
+    for (const day of ALL_DIARY_DAYS) {
+      const dayDate = weekDates[day];
+      const slots = scheduleByDay[day] ?? [];
+
+      slots.forEach((subjTitle, slotIdx) => {
+        const cleanSubj = subjTitle.trim();
+        if (!cleanSubj) return;
+        const rowKey = `${day}__${slotIdx}`;
+        const subjLower = cleanSubj.toLowerCase();
+
+        const dayMatches = items.filter((hw) => {
+          if (claimedIds.has(hw.id)) return false;
+          if (hw.dueDate !== dayDate) return false;
+          const hwSubj = hw.subjectName.trim().toLowerCase();
+          return (
+            hwSubj === subjLower ||
+            hwSubj.includes(subjLower) ||
+            subjLower.includes(hwSubj)
+          );
+        });
+
+        if (dayMatches.length > 0) {
+          byRow.set(rowKey, dayMatches);
+          dayMatches.forEach((m) => claimedIds.add(m.id));
+        }
+      });
+    }
+
+    const leftovers = items.filter((hw) => !claimedIds.has(hw.id));
+    return { matchedByRowKey: byRow, unmatchedItems: leftovers };
+  }, [items, scheduleByDay, weekDates]);
+
+  const handleSaveInlineRowTask = (
+    day: DiaryDayName,
+    slotIndex: number,
+    subjectName: string,
+    isoDate: string
+  ) => {
+    const rowKey = `${day}__${slotIndex}`;
+    const draftText = (rowDrafts[rowKey] ?? '').trim();
+    if (!draftText || !subjectName.trim()) return;
+
+    const stamp = nextHomeworkTimestamp();
+    const newItem: HomeworkItem = {
+      id: createHomeworkId(stamp),
+      subjectName: subjectName.trim(),
+      task: draftText,
+      dueDate: isoDate || resolveNextLessonDateForSubject(subjectName),
+      priority: 'medium',
+      completed: false,
+      createdAt: stamp,
+    };
+
+    persistSingleItem([newItem, ...items], newItem);
+    setRowDrafts((prev) => ({ ...prev, [rowKey]: '' }));
+  };
+
+  const handleAddCustomHomework = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTask = customTask.trim();
+    if (!cleanTask) return;
+
+    const cleanSubject =
+      customSubject.trim() || subjectsMeta[0]?.name || 'Предмет';
+    const dueDate =
+      weekDates[customDay] || resolveNextLessonDateForSubject(cleanSubject);
+    const stamp = nextHomeworkTimestamp();
+
+    const newItem: HomeworkItem = {
+      id: createHomeworkId(stamp),
+      subjectName: cleanSubject,
+      task: cleanTask,
+      dueDate,
+      priority: customPriority,
+      completed: false,
+      createdAt: stamp,
+    };
+
+    persistSingleItem([newItem, ...items], newItem);
+    setCustomTask('');
+    setCustomFormOpen(false);
+  };
+
+  const toggleCompleted = (id: string) => {
+    let updatedItem: HomeworkItem | null = null;
+    const next = items.map((item) => {
+      if (item.id !== id) return item;
+      updatedItem = { ...item, completed: !item.completed };
+      return updatedItem;
+    });
+    if (updatedItem) {
+      persistSingleItem(next, updatedItem);
+    }
+  };
+
+  const removeItemPermanently = (id: string) => {
+    const next = items.filter((item) => item.id !== id);
     setItems(next);
     try {
       window.localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(next));
@@ -305,223 +689,507 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     } catch {
       // ignore
     }
-  }, []);
-
-  const handleAdd = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTask = task.trim();
-    if (!cleanTask) return;
-
-    const cleanSubject =
-      subjectName.trim() || subjectsMeta[0]?.name || 'Предмет';
-    const nextLessonDate = resolveNextLessonDateForSubject(cleanSubject);
-
-    const newItem: HomeworkItem = {
-      id: `hw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      subjectName: cleanSubject,
-      task: cleanTask,
-      dueDate: nextLessonDate,
-      priority,
-      completed: false,
-      createdAt: Date.now(),
-    };
-
-    persistItems([newItem, ...items]);
-    setTask('');
-    setIsFormOpen(false);
-  };
-
-  const completeAndRemove = (id: string) => {
-    persistItems(items.filter((item) => item.id !== id));
+    void deleteHomeworkFromSupabase(id, userId);
   };
 
   const changePriority = (id: string, nextPriority: HomeworkPriority) => {
-    persistItems(
-      items.map((item) =>
-        item.id === id ? { ...item, priority: nextPriority } : item
-      )
+    let updatedItem: HomeworkItem | null = null;
+    const next = items.map((item) => {
+      if (item.id !== id) return item;
+      updatedItem = { ...item, priority: nextPriority };
+      return updatedItem;
+    });
+    if (updatedItem) {
+      persistSingleItem(next, updatedItem);
+    }
+  };
+
+  const activeCount = useMemo(
+    () => items.filter((item) => !item.completed).length,
+    [items]
+  );
+
+  const topFocusEntry = useMemo(() => {
+    const ranked = items
+      .map((item) => ({
+        item,
+        evalRes: evaluateSmartPriority(item, subjectsMeta),
+      }))
+      .filter((entry) => entry.evalRes.eligible)
+      .sort((a, b) => b.evalRes.score - a.evalRes.score);
+    return ranked[0] ?? null;
+  }, [items, subjectsMeta]);
+
+  const renderHomeworkRow = (hw: HomeworkItem) => {
+    const badge = PRIORITY_BADGE[hw.priority];
+    const meta = showMetaBadges
+      ? evaluateSmartPriority(hw, subjectsMeta)
+      : null;
+
+    return (
+      <div
+        key={hw.id}
+        className={`group flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition ${
+          hw.completed
+            ? 'border-slate-800/60 bg-slate-950/45 opacity-75'
+            : 'border-slate-800/90 bg-slate-950/80'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleCompleted(hw.id)}
+          title={
+            hw.completed ? 'Снять отметку выполнения' : 'Отметить выполненным'
+          }
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+        >
+          {hw.completed ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 transition hover:text-emerald-400" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p
+              className={`break-words text-xs leading-snug sm:text-[13px] ${
+                hw.completed
+                  ? 'font-normal text-slate-400 line-through'
+                  : 'font-medium text-white'
+              }`}
+            >
+              {hw.task}
+            </p>
+            {!hw.completed && showMetaBadges && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`rounded border px-1.5 py-0.2 text-[10px] font-medium ${badge.className}`}
+                >
+                  {badge.label}
+                </span>
+                {meta && meta.laggingGap > 0 && (
+                  <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.2 text-[10px] text-amber-300">
+                    цель -{meta.laggingGap}
+                  </span>
+                )}
+                {hw.reason && (
+                  <span className="truncate text-[11px] text-slate-400">
+                    {hw.reason}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {!hw.completed && showMetaBadges && (
+            <select
+              aria-label="Приоритет задания"
+              value={hw.priority}
+              onChange={(e) =>
+                changePriority(hw.id, e.target.value as HomeworkPriority)
+              }
+              className="h-7 cursor-pointer rounded-md border border-slate-800 bg-slate-900 px-1.5 text-[11px] text-slate-300 outline-none focus:border-emerald-500"
+            >
+              <option value="high">Важно</option>
+              <option value="medium">Обычно</option>
+              <option value="low">Не срочно</option>
+            </select>
+          )}
+          {onNavigate && (
+            <button
+              type="button"
+              title="Разобрать в ИИ"
+              onClick={() => startAiBreakdownForHomework(hw, onNavigate)}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition hover:bg-emerald-500/15 hover:text-emerald-300"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Удалить задание"
+            onClick={() => removeItemPermanently(hw.id)}
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-500 transition hover:bg-rose-950/40 hover:text-rose-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
     );
   };
 
-  const scoredItems = useMemo(() => {
-    return items
-      .map((item) => {
-        const meta = computePriorityScore(item, subjectsMeta);
-        return {
-          item,
-          score: meta.score,
-          laggingGap: meta.laggingGap,
-        };
-      })
-      .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return b.item.createdAt - a.item.createdAt;
-      });
-  }, [items, subjectsMeta]);
+  const renderDayCard = (day: DiaryDayName) => {
+    const dayDate = weekDates[day];
+    const shortDate = formatShortRuDate(dayDate);
+    const isToday = dayDate === getTodayIso();
+    const rawSlots = scheduleByDay[day] ?? [];
 
-  const diaryGroups = useMemo(() => {
-    const map = new Map<
-      string,
-      Array<{ item: HomeworkItem; score: number; laggingGap: number }>
-    >();
+    const lessons: LessonSlotEntry[] = [];
+    rawSlots.forEach((subj, idx) => {
+      if (subj.trim()) {
+        lessons.push({
+          slotIndex: idx,
+          subjectName: subj.trim(),
+          isoDate: dayDate,
+        });
+      }
+    });
 
-    for (const entry of scoredItems) {
-      const key = entry.item.dueDate || 'no-date';
-      const bucket = map.get(key) ?? [];
-      bucket.push(entry);
-      map.set(key, bucket);
-    }
+    const slotIdSet = new Set<string>();
+    lessons.forEach((l) => {
+      const list = matchedByRowKey.get(`${day}__${l.slotIndex}`) ?? [];
+      list.forEach((hw) => slotIdSet.add(hw.id));
+    });
+    const extraDayItems = items.filter(
+      (hw) => hw.dueDate === dayDate && !slotIdSet.has(hw.id)
+    );
 
-    return Array.from(map.entries())
-      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-      .map(([dueDate, entries]) => ({
-        dueDate,
-        meta: formatDiaryDayTitle(dueDate),
-        entries,
-      }));
-  }, [scoredItems]);
+    return (
+      <section
+        key={day}
+        className={`overflow-hidden rounded-2xl border bg-slate-900/75 shadow-sm ${
+          isToday
+            ? 'border-emerald-500/45 ring-1 ring-emerald-500/20'
+            : 'border-slate-800/90'
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/75 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <Calendar
+              className={`h-4 w-4 shrink-0 ${
+                isToday ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            />
+            <h2
+              className={`text-sm font-bold tracking-wide ${
+                isToday ? 'text-emerald-300' : 'text-white'
+              }`}
+            >
+              {day}
+            </h2>
+            {isToday && (
+              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                Сегодня
+              </span>
+            )}
+          </div>
+          <span className="font-mono text-xs font-medium text-slate-400">
+            {shortDate}
+          </span>
+        </div>
 
-  const topEntry = scoredItems[0] ?? null;
-  const previewNextDate = useMemo(() => {
-    const subj = subjectName.trim() || subjectsMeta[0]?.name || '';
-    return subj ? resolveNextLessonDateForSubject(subj) : null;
-  }, [subjectName, subjectsMeta]);
+        <div className="grid grid-cols-[6.2rem_minmax(0,1fr)] border-b border-slate-800/80 bg-slate-950/40 text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:grid-cols-[8.2rem_minmax(0,1fr)]">
+          <div className="border-r border-slate-800/80 px-2.5 py-1.5">
+            Предмет
+          </div>
+          <div className="px-3 py-1.5">Задание</div>
+        </div>
+
+        {lessons.length === 0 && extraDayItems.length === 0 ? (
+          <div className="px-3.5 py-4 text-xs text-slate-500">
+            Уроков в расписании на этот день пока нет.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/75">
+            {lessons.map((lesson) => {
+              const rowKey = `${day}__${lesson.slotIndex}`;
+              const rowHomeworks = matchedByRowKey.get(rowKey) ?? [];
+              const draftVal = rowDrafts[rowKey] ?? '';
+
+              return (
+                <div
+                  key={rowKey}
+                  className="grid min-h-[46px] grid-cols-[6.2rem_minmax(0,1fr)] sm:grid-cols-[8.2rem_minmax(0,1fr)]"
+                >
+                  <div className="flex flex-col justify-center border-r border-slate-800/80 bg-slate-950/35 px-2.5 py-2">
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {lesson.slotIndex + 1} урок
+                    </span>
+                    <span className="truncate text-xs font-semibold text-emerald-300 sm:text-[13px]">
+                      {lesson.subjectName}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col justify-center gap-1.5 px-2.5 py-1.5 sm:px-3">
+                    {rowHomeworks.map((hw) => renderHomeworkRow(hw))}
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleSaveInlineRowTask(
+                          day,
+                          lesson.slotIndex,
+                          lesson.subjectName,
+                          lesson.isoDate
+                        );
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={draftVal}
+                        onChange={(e) =>
+                          setRowDrafts((prev) => ({
+                            ...prev,
+                            [rowKey]: e.target.value,
+                          }))
+                        }
+                        placeholder="Вписать ДЗ в строку..."
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-xs text-slate-100 placeholder-slate-600 outline-none transition hover:border-slate-800 focus:border-emerald-500/60 focus:bg-slate-950/90"
+                      />
+                      {draftVal.trim() && (
+                        <button
+                          type="submit"
+                          aria-label="Сохранить ДЗ"
+                          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Записать</span>
+                        </button>
+                      )}
+                    </form>
+                  </div>
+                </div>
+              );
+            })}
+
+            {extraDayItems.map((hw) => (
+              <div
+                key={hw.id}
+                className="grid min-h-[46px] grid-cols-[6.2rem_minmax(0,1fr)] bg-emerald-950/10 sm:grid-cols-[8.2rem_minmax(0,1fr)]"
+              >
+                <div className="flex flex-col justify-center border-r border-slate-800/80 px-2.5 py-2">
+                  <span className="truncate text-xs font-semibold text-amber-300 sm:text-[13px]">
+                    {hw.subjectName}
+                  </span>
+                </div>
+                <div className="px-2.5 py-1.5 sm:px-3">
+                  {renderHomeworkRow(hw)}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-3.5 px-1 sm:space-y-4 sm:px-2 md:px-1">
+    <div className="mx-auto max-w-6xl space-y-3.5 px-1 pb-8 sm:space-y-4 sm:px-2 md:px-1">
       <header className="flex flex-col gap-2.5 pl-10 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pl-12 md:pl-0">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-white sm:text-2xl">
             Дневник заданий
           </h1>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Автосрок по следующему уроку • приоритет по целям и проседающим
-            оценкам
+            {formatMonthHeaderRu(weekDates)} · Не выполнено:{' '}
+            <strong className="text-white">{activeCount}</strong>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex min-h-[38px] items-center rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-300">
-            Активных: <strong className="ml-1 text-white">{items.length}</strong>
-          </span>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="inline-flex h-9 items-center rounded-xl border border-slate-800 bg-slate-900/80 p-0.5">
+            <button
+              type="button"
+              aria-label="Предыдущая неделя"
+              onClick={() => setWeekOffset((w) => w - 1)}
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeekOffset(0)}
+              className="cursor-pointer px-2.5 text-xs font-medium text-slate-200 hover:text-emerald-300"
+            >
+              {weekOffset === 0
+                ? 'Эта неделя'
+                : weekOffset > 0
+                  ? `+${weekOffset} нед.`
+                  : `${weekOffset} нед.`}
+            </button>
+            <button
+              type="button"
+              aria-label="Следующая неделя"
+              onClick={() => setWeekOffset((w) => w + 1)}
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setIsFormOpen((prev) => !prev)}
-            className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 sm:flex-initial"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition ${
+              settingsOpen
+                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:text-white'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Настройки</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCustomFormOpen((prev) => !prev)}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-500"
           >
             <Plus className="h-4 w-4" />
-            <span>Добавить вручную</span>
-            {isFormOpen ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
+            <span>Запись</span>
           </button>
         </div>
       </header>
 
-      {isFormOpen && (
+      {settingsOpen && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/85 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="space-y-2 sm:flex sm:items-center sm:gap-6 sm:space-y-0">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200 sm:text-sm">
+              <input
+                type="checkbox"
+                checked={showSaturday}
+                onChange={(e) => handleToggleSaturdaySetting(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Показывать субботу на правой странице</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200 sm:text-sm">
+              <input
+                type="checkbox"
+                checked={showMetaBadges}
+                onChange={(e) => handleToggleMetaSetting(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>Показывать приоритеты и подсказки по целям</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Закрыть настройки"
+            onClick={() => setSettingsOpen(false)}
+            className="self-end cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white sm:self-auto"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {customFormOpen && (
         <form
-          onSubmit={handleAdd}
-          className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-12"
+          onSubmit={handleAddCustomHomework}
+          className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/75 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-12"
         >
           <div className="lg:col-span-3">
             <label className="mb-1 block text-xs text-slate-400">Предмет</label>
             <input
               type="text"
-              list="homework-subjects-list"
-              value={subjectName}
-              onChange={(e) => setSubjectName(e.target.value)}
+              list="diary-subjects-list"
+              value={customSubject}
+              onChange={(e) => setCustomSubject(e.target.value)}
               placeholder={subjectsMeta[0]?.name || 'Например, Физика'}
-              className="h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+              className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
             />
-            <datalist id="homework-subjects-list">
+            <datalist id="diary-subjects-list">
               {subjectsMeta.map((s) => (
                 <option key={s.name} value={s.name} />
               ))}
             </datalist>
           </div>
 
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-4">
             <label className="mb-1 block text-xs text-slate-400">Задание</label>
             <input
               type="text"
-              value={task}
-              onChange={(e) => setTask(e.target.value)}
+              value={customTask}
+              onChange={(e) => setCustomTask(e.target.value)}
               placeholder="§14, номера 1–5 или задача..."
-              className="h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+              className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
             />
           </div>
 
           <div className="lg:col-span-2">
-            <label className="mb-1 block text-xs text-slate-400">
-              Приоритет
-            </label>
+            <label className="mb-1 block text-xs text-slate-400">День</label>
             <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as HomeworkPriority)}
-              className="h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-emerald-500"
+              value={customDay}
+              onChange={(e) => setCustomDay(e.target.value as DiaryDayName)}
+              className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 text-sm text-white outline-none focus:border-emerald-500"
             >
-              <option value="high">Высокий</option>
-              <option value="medium">Средний</option>
-              <option value="low">Низкий</option>
+              {ALL_DIARY_DAYS.filter(
+                (d) => d !== 'Суббота' || showSaturday
+              ).map((d) => (
+                <option key={d} value={d}>
+                  {d} ({formatShortRuDate(weekDates[d])})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-1">
+            <label className="mb-1 block text-xs text-slate-400">Важн.</label>
+            <select
+              value={customPriority}
+              onChange={(e) =>
+                setCustomPriority(e.target.value as HomeworkPriority)
+              }
+              className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-2 text-xs text-white outline-none focus:border-emerald-500"
+            >
+              <option value="high">Важно</option>
+              <option value="medium">Обычно</option>
+              <option value="low">Не ср.</option>
             </select>
           </div>
 
           <div className="flex items-end lg:col-span-2">
             <button
               type="submit"
-              disabled={!task.trim()}
-              className="flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
+              disabled={!customTask.trim()}
+              className="flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
             >
               <Plus className="h-4 w-4" />
               <span>Записать</span>
             </button>
           </div>
-
-          {previewNextDate && (
-            <p className="text-xs text-slate-400 sm:col-span-2 lg:col-span-12">
-              Следующий урок по расписанию поставит срок автоматически:{' '}
-              <span className="font-mono text-emerald-400">
-                {formatDiaryDayTitle(previewNextDate).title} (
-                {formatDiaryDayTitle(previewNextDate).subtitle})
-              </span>
-            </p>
-          )}
         </form>
       )}
 
-      {topEntry && (
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:flex-row sm:items-center sm:p-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <Flame className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">
-                Фокус сейчас • {topEntry.item.subjectName}
-                {topEntry.laggingGap > 0 &&
-                  ` • отстаёт от цели на ${topEntry.laggingGap}`}
-              </p>
-              <p className="mt-0.5 break-words text-sm font-medium text-white">
-                {topEntry.item.task}
+      {topFocusEntry && (
+        <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 sm:flex-row sm:items-center">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2">
+              <Flame className="h-4 w-4 shrink-0 text-emerald-400" />
+              <p className="truncate text-xs text-white sm:text-sm">
+                <span className="font-semibold text-emerald-300">
+                  Сначала сделай: {topFocusEntry.item.subjectName}
+                </span>{' '}
+                — {topFocusEntry.item.task}
               </p>
             </div>
+            {topFocusEntry.evalRes.reasonHint && (
+              <p className="pl-6 text-[11px] text-emerald-200/80">
+                Почему сейчас: {topFocusEntry.evalRes.reasonHint}
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {onNavigate && (
               <button
                 type="button"
                 onClick={() =>
-                  startAiBreakdownForHomework(topEntry.item, onNavigate)
+                  startAiBreakdownForHomework(topFocusEntry.item, onNavigate)
                 }
-                className="min-h-[38px] flex-1 cursor-pointer rounded-xl border border-emerald-500/30 bg-slate-950/70 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-slate-900 sm:flex-initial"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/30 bg-slate-950/70 px-2.5 text-xs font-medium text-emerald-300 transition hover:bg-slate-900"
               >
-                Разобрать в ИИ
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Разобрать</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => completeAndRemove(topEntry.item.id)}
-              className="min-h-[38px] flex-1 cursor-pointer rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:flex-initial"
+              onClick={() => toggleCompleted(topFocusEntry.item.id)}
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-500"
             >
               Сделано
             </button>
@@ -529,135 +1197,73 @@ export default function Homework({ onNavigate }: HomeworkProps) {
         </div>
       )}
 
-      {diaryGroups.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center text-sm text-slate-400 sm:p-8">
-          Активных домашек нет. Напиши в «ИИ-чат», что задали, и они сами
-          разложатся по дням уроков.
+      <div className="grid grid-cols-1 gap-4 rounded-3xl border border-slate-800/90 bg-slate-950/55 p-2.5 sm:p-4 lg:grid-cols-2 lg:gap-5">
+        <div className="space-y-3.5">
+          {LEFT_PAGE_DAYS.map((day) => renderDayCard(day))}
         </div>
-      ) : (
-        <div className="space-y-3.5 sm:space-y-4">
-          {diaryGroups.map(({ dueDate, meta, entries }) => (
-            <section
-              key={dueDate}
-              className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 sm:p-4"
-            >
-              <div className="mb-3 flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                <div className="flex items-center gap-2">
-                  {meta.urgent ? (
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+
+        <div className="space-y-3.5">
+          {rightPageDays.map((day) => renderDayCard(day))}
+        </div>
+      </div>
+
+      {unmatchedItems.length > 0 && (
+        <section className="rounded-2xl border border-slate-800/80 bg-slate-900/55 p-3.5 sm:p-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-400" />
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300 sm:text-sm">
+                Другие сроки / вне выбранных слотов ({unmatchedItems.length})
+              </h3>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {unmatchedItems.map((hw) => (
+              <div
+                key={hw.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleCompleted(hw.id)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                >
+                  {hw.completed ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                   ) : (
-                    <Calendar className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <Circle className="h-4 w-4 shrink-0 text-slate-500 hover:text-emerald-400" />
                   )}
-                  <h2
-                    className={`text-sm font-semibold ${
-                      meta.urgent ? 'text-rose-300' : 'text-white'
-                    }`}
-                  >
-                    {meta.title}
-                  </h2>
-                </div>
-                <span className="font-mono text-xs text-slate-400">
-                  {meta.subtitle}
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {entries.map(({ item, score, laggingGap }) => {
-                  const badge = PRIORITY_BADGE[item.priority];
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 transition hover:border-slate-700"
+                  <div className="min-w-0 flex-1">
+                    <span className="text-xs font-semibold text-emerald-400">
+                      {hw.subjectName}
+                    </span>
+                    <span className="mx-1.5 font-mono text-[11px] text-slate-500">
+                      ({formatShortRuDate(hw.dueDate) || hw.dueDate})
+                    </span>
+                    <p
+                      className={`break-words text-xs sm:text-sm ${
+                        hw.completed
+                          ? 'text-slate-400 line-through'
+                          : 'text-slate-100'
+                      }`}
                     >
-                      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
-                        <button
-                          type="button"
-                          onClick={() => completeAndRemove(item.id)}
-                          title="Отметить выполненным и убрать"
-                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left"
-                        >
-                          <Circle className="mt-0.5 h-5 w-5 shrink-0 text-slate-500 transition-colors hover:text-emerald-400" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-semibold text-emerald-400">
-                                {item.subjectName}
-                              </span>
-                              <span
-                                className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
-                              >
-                                {badge.label}
-                              </span>
-                              {laggingGap > 0 && (
-                                <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300">
-                                  ниже цели на {laggingGap}
-                                </span>
-                              )}
-                              <span className="font-mono text-[11px] text-slate-500">
-                                вес: {score}
-                              </span>
-                            </div>
-
-                            <p className="mt-1.5 break-words text-sm text-slate-100">
-                              {item.task}
-                            </p>
-
-                            {item.reason && (
-                              <p className="mt-1 break-words text-xs text-slate-400">
-                                {item.reason}
-                              </p>
-                            )}
-                          </div>
-                        </button>
-
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-800/70 pt-2 lg:shrink-0 lg:border-t-0 lg:pt-0">
-                          {onNavigate && (
-                            <button
-                              type="button"
-                              title="Разобрать в ИИ"
-                              onClick={() =>
-                                startAiBreakdownForHomework(item, onNavigate)
-                              }
-                              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs text-slate-300 transition hover:bg-emerald-500/10 hover:text-emerald-300"
-                            >
-                              <BookOpen className="h-4 w-4 text-emerald-400" />
-                              <span className="sm:hidden">ИИ</span>
-                            </button>
-                          )}
-
-                          <select
-                            aria-label="Изменить приоритет"
-                            value={item.priority}
-                            onChange={(e) =>
-                              changePriority(
-                                item.id,
-                                e.target.value as HomeworkPriority
-                              )
-                            }
-                            className="h-9 cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
-                          >
-                            <option value="high">Высокий</option>
-                            <option value="medium">Средний</option>
-                            <option value="low">Низкий</option>
-                          </select>
-
-                          <button
-                            type="button"
-                            aria-label="Выполнено"
-                            onClick={() => completeAndRemove(item.id)}
-                            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-rose-950/40 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                      {hw.task}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Удалить"
+                  onClick={() => removeItemPermanently(hw.id)}
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-rose-950/40 hover:text-rose-300"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
-            </section>
-          ))}
-        </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );
