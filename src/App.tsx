@@ -274,7 +274,7 @@ export default function App() {
   if (!currentUser) {
     return (
       <AuthScreen
-        onAuthenticated={(user) => {
+        onAuthenticated={(user: AuthUser) => {
           setCurrentUser(user);
           setActivePage('dashboard');
         }}
@@ -404,7 +404,7 @@ export default function App() {
         </ul>
       </nav>
 
-      <main className="w-full px-2.5 pt-1 pb-4 sm:px-6 sm:pt-3 sm:pb-6 md:p-8">
+      <main className="w-full px-2.5 pt-1 pb-2 sm:px-6 sm:pt-3 sm:pb-4 md:px-8 md:py-5">
         {renderPage()}
       </main>
 

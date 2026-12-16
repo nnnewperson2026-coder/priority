@@ -3,8 +3,28 @@ import type { AuthUser } from '../types';
 import { signInWithCloud, signUpWithCloud } from '../auth';
 import { isSupabaseConfigured } from '../lib/supabase';
 
-interface AuthScreenProps {
+export interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
+}
+
+function EyeIcon({ visible }: { visible: boolean }) {
+  if (visible) {
+    return (
+      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M3 3l18 18" strokeLinecap="round" />
+        <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" strokeLinecap="round" />
+        <path d="M9.9 5.1A10.9 10.9 0 0 1 12 4.8c5 0 9.27 3.11 11 7.5a11.8 11.8 0 0 1-3.1 4.4" strokeLinecap="round" />
+        <path d="M6.6 6.6A11.8 11.8 0 0 0 1 12.3c1.73 4.39 6 7.5 11 7.5 2.1 0 4.06-.56 5.75-1.54" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M1 12s4-7.5 11-7.5S23 12 23 12s-4 7.5-11 7.5S1 12 1 12Z" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
 }
 
 export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
@@ -18,8 +38,18 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
+  const switchMode = (nextMode: 'login' | 'register') => {
+    setMode(nextMode);
+    setConfirmPassword('');
+    setShowPassword(false);
+    setErrorMessage(null);
+    setInfoMessage(null);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+
     setErrorMessage(null);
     setInfoMessage(null);
 
@@ -78,21 +108,6 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     }
   };
 
-  const renderEyeIcon = () =>
-    showPassword ? (
-      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M3 3l18 18" strokeLinecap="round" />
-        <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" strokeLinecap="round" />
-        <path d="M9.9 5.1A10.9 10.9 0 0 1 12 4.8c5 0 9.27 3.11 11 7.5a11.8 11.8 0 0 1-3.1 4.4" strokeLinecap="round" />
-        <path d="M6.6 6.6A11.8 11.8 0 0 0 1 12.3c1.73 4.39 6 7.5 11 7.5 2.1 0 4.06-.56 5.75-1.54" strokeLinecap="round" />
-      </svg>
-    ) : (
-      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M1 12s4-7.5 11-7.5S23 12 23 12s-4 7.5-11 7.5S1 12 1 12Z" strokeLinejoin="round" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    );
-
   return (
     <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:p-8 space-y-6">
@@ -119,13 +134,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         <div className="flex gap-1.5 rounded-xl bg-slate-950 p-1 border border-slate-800">
           <button
             type="button"
-            onClick={() => {
-              setMode('login');
-              setConfirmPassword('');
-              setShowPassword(false);
-              setErrorMessage(null);
-              setInfoMessage(null);
-            }}
+            onClick={() => switchMode('login')}
             className={`flex-1 rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
               mode === 'login' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -134,13 +143,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setMode('register');
-              setConfirmPassword('');
-              setShowPassword(false);
-              setErrorMessage(null);
-              setInfoMessage(null);
-            }}
+            onClick={() => switchMode('register')}
             className={`flex-1 rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${
               mode === 'register' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -199,7 +202,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white cursor-pointer"
               >
-                {renderEyeIcon()}
+                <EyeIcon visible={showPassword} />
               </button>
             </div>
           </div>
@@ -224,7 +227,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white cursor-pointer"
                 >
-                  {renderEyeIcon()}
+                  <EyeIcon visible={showPassword} />
                 </button>
               </div>
             </div>
