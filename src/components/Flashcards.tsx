@@ -35,6 +35,8 @@ export default function Flashcards() {
   useEffect(() => {
     const syncFromStorage = () => {
       setCards(loadFlashcardsFromStorage());
+      setStudyIndex(0);
+      setFlipped(false);
     };
     window.addEventListener('priority:data-updated', syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
@@ -52,9 +54,13 @@ export default function Flashcards() {
     return Array.from(set);
   }, [cards]);
 
+  const activeSubject = subjects.includes(selectedSubject)
+    ? selectedSubject
+    : 'Все';
+
   const filteredCards = useMemo(() => {
     return cards.filter((c) => {
-      if (selectedSubject !== 'Все' && c.subjectName !== selectedSubject) {
+      if (activeSubject !== 'Все' && c.subjectName !== activeSubject) {
         return false;
       }
       if (onlyReview && !c.needsReview) {
@@ -62,7 +68,7 @@ export default function Flashcards() {
       }
       return true;
     });
-  }, [cards, selectedSubject, onlyReview]);
+  }, [cards, activeSubject, onlyReview]);
 
   const safeIndex =
     filteredCards.length === 0 ? 0 : studyIndex % filteredCards.length;
@@ -183,7 +189,7 @@ export default function Flashcards() {
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {subjects.map((subj) => {
-            const active = selectedSubject === subj;
+            const active = activeSubject === subj;
             return (
               <button
                 key={subj}

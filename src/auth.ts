@@ -4,13 +4,17 @@ import { HOMEWORK_STORAGE_KEY } from './services/aiAssistant';
 
 const ACTIVE_USER_KEY = 'priority_active_user_v1';
 const LOCAL_USERS_KEY = 'priority_local_users_v1';
+const FLASHCARDS_STORAGE_KEY = 'priority_flashcards_rb_v1';
+const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 
 export const APP_DATA_KEYS = [
   'priority_subjects_rb_v1',
   'priority_grades_rb_v1',
   'priority_quarters_archive_rb_v1',
   'priority_schedule_rb_v1',
+  SATURDAY_ENABLED_STORAGE_KEY,
   HOMEWORK_STORAGE_KEY,
+  FLASHCARDS_STORAGE_KEY,
 ] as const;
 
 export const DATA_SYNC_EVENT = 'priority:data-updated';
@@ -104,6 +108,7 @@ export function collectAppStorageSnapshot(): Record<string, string> {
   if (!canUseStorage()) return snapshot;
 
   for (const key of APP_DATA_KEYS) {
+    if (SYSTEM_KEYS.has(key)) continue;
     const val = window.localStorage.getItem(key);
     if (typeof val === 'string') {
       snapshot[key] = val;
@@ -118,8 +123,9 @@ export function applyAppStorageSnapshot(snapshot: Record<string, unknown> | null
   if (!snapshot || typeof snapshot !== 'object') return;
 
   for (const key of APP_DATA_KEYS) {
+    if (SYSTEM_KEYS.has(key)) continue;
     const val = snapshot[key];
-    if (typeof val === 'string' && !SYSTEM_KEYS.has(key)) {
+    if (typeof val === 'string') {
       window.localStorage.setItem(key, val);
     }
   }
@@ -482,6 +488,8 @@ export async function restoreSessionFromCloud(): Promise<AuthUser | null> {
 
   if (row?.app_state && typeof row.app_state === 'object') {
     applyAppStorageSnapshot(row.app_state as Record<string, unknown>);
+  } else if (!sameCachedUser) {
+    clearAppDataKeys();
   }
 
   const metaName =
@@ -524,7 +532,6 @@ export async function restoreSessionFromCloud(): Promise<AuthUser | null> {
   return profile;
 }
 
-
 export function exportUserSnapshot(user: AuthUser): string {
   return JSON.stringify(
     {
@@ -534,8 +541,6 @@ export function exportUserSnapshot(user: AuthUser): string {
       storage: collectAppStorageSnapshot(),
     },
     null,
-
-    
     2
   );
 }
