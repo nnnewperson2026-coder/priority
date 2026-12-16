@@ -167,51 +167,77 @@ export default function Schedule() {
   const [openLessonIndex, setOpenLessonIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const skipNextSyncRef = useRef(false);
-
-  const syncSubjectsFromStorage = useCallback(() => {
-    setAvailableSubjects(loadSubjectsFromStorage());
-  }, []);
+  const skipNextScheduleSyncRef = useRef(false);
+  const skipNextSaturdaySyncRef = useRef(false);
 
   const hydrateFromStorage = useCallback(() => {
-    skipNextSyncRef.current = true;
-    setScheduleData(loadScheduleFromStorage());
-    setAvailableSubjects(loadSubjectsFromStorage());
+    const nextSaturday = loadSaturdayEnabled();
+    const nextSchedule = loadScheduleFromStorage();
+    const nextSubjects = loadSubjectsFromStorage();
+
+    setScheduleData((prev) => {
+      const prevJson = JSON.stringify(prev);
+      const nextJson = JSON.stringify(nextSchedule);
+      if (prevJson === nextJson) return prev;
+      skipNextScheduleSyncRef.current = true;
+      return nextSchedule;
+    });
+
+    setSaturdayEnabled((prev) => {
+      if (prev === nextSaturday) return prev;
+      skipNextSaturdaySyncRef.current = true;
+      return nextSaturday;
+    });
+
+    setAvailableSubjects((prev) => {
+      const prevJson = JSON.stringify(prev);
+      const nextJson = JSON.stringify(nextSubjects);
+      return prevJson === nextJson ? prev : nextSubjects;
+    });
   }, []);
 
   useEffect(() => {
     window.addEventListener(SCHEDULE_HYDRATED_EVENT, hydrateFromStorage);
-    window.addEventListener(DATA_SYNC_EVENT, syncSubjectsFromStorage);
+    window.addEventListener(DATA_SYNC_EVENT, hydrateFromStorage);
     window.addEventListener('storage', hydrateFromStorage);
     return () => {
       window.removeEventListener(SCHEDULE_HYDRATED_EVENT, hydrateFromStorage);
-      window.removeEventListener(DATA_SYNC_EVENT, syncSubjectsFromStorage);
+      window.removeEventListener(DATA_SYNC_EVENT, hydrateFromStorage);
       window.removeEventListener('storage', hydrateFromStorage);
     };
-  }, [hydrateFromStorage, syncSubjectsFromStorage]);
+  }, [hydrateFromStorage]);
 
   useEffect(() => {
+    if (skipNextSaturdaySyncRef.current) {
+      skipNextSaturdaySyncRef.current = false;
+      return;
+    }
     try {
-      window.localStorage.setItem(
-        SATURDAY_ENABLED_STORAGE_KEY,
-        String(saturdayEnabled)
+      const currentStored = window.localStorage.getItem(
+        SATURDAY_ENABLED_STORAGE_KEY
       );
+      const nextStored = String(saturdayEnabled);
+      if (currentStored !== nextStored) {
+        window.localStorage.setItem(SATURDAY_ENABLED_STORAGE_KEY, nextStored);
+        window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+      }
     } catch {
       // Игнорируем ошибки хранилища
     }
   }, [saturdayEnabled]);
 
   useEffect(() => {
-    if (skipNextSyncRef.current) {
-      skipNextSyncRef.current = false;
+    if (skipNextScheduleSyncRef.current) {
+      skipNextScheduleSyncRef.current = false;
       return;
     }
     try {
-      window.localStorage.setItem(
-        SCHEDULE_STORAGE_KEY,
-        JSON.stringify(scheduleData)
-      );
-      window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+      const nextJson = JSON.stringify(scheduleData);
+      const currentJson = window.localStorage.getItem(SCHEDULE_STORAGE_KEY);
+      if (currentJson !== nextJson) {
+        window.localStorage.setItem(SCHEDULE_STORAGE_KEY, nextJson);
+        window.dispatchEvent(new Event(DATA_SYNC_EVENT));
+      }
     } catch {
       // Игнорируем ошибки хранилища
     }
