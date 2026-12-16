@@ -45,6 +45,7 @@ interface SchedulingState {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TEN_MIN_MS = 10 * 60 * 1000;
 const CACHED_ACTIVE_USER_KEY = 'priority_active_user_v1';
+const AUTO_POLL_INTERVAL_MS = 30_000;
 
 function readCachedUserId(): string | null {
   try {
@@ -248,6 +249,22 @@ export default function Flashcards() {
   const [editBack, setEditBack] = useState('');
   const [editSubject, setEditSubject] = useState('');
 
+  const pullLatestFlashcards = useCallback(
+    async (uidHint?: string | null) => {
+      const resolvedUid = await resolveSupabaseUserId(uidHint ?? userId);
+      if (resolvedUid) {
+        setUserId(resolvedUid);
+      }
+      const merged = await syncFlashcardsWithSupabase(
+        loadFlashcardsFromStorage(),
+        resolvedUid
+      );
+      setCards(merged);
+      return merged;
+    },
+    [userId]
+  );
+
   useEffect(() => {
     let active = true;
 
@@ -279,13 +296,31 @@ export default function Flashcards() {
       void runSyncForUser(uid);
     });
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void runSyncForUser(readCachedUserId());
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runSyncForUser(readCachedUserId());
+      }
+    }, AUTO_POLL_INTERVAL_MS);
+
     window.addEventListener('priority:data-updated', syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
       authSub?.data.subscription.unsubscribe();
       window.removeEventListener('priority:data-updated', syncFromStorage);
       window.removeEventListener('storage', syncFromStorage);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [initialUserId]);
 
@@ -359,9 +394,12 @@ export default function Flashcards() {
   ) => {
     setCards(next);
     saveFlashcardsToStorage(next);
-    for (const card of changedCards) {
-      void upsertFlashcardToSupabase(card, userId);
-    }
+    void (async () => {
+      for (const card of changedCards) {
+        await upsertFlashcardToSupabase(card, userId);
+      }
+      await pullLatestFlashcards(userId);
+    })();
   };
 
   const handleShuffleDeck = () => {
@@ -488,7 +526,10 @@ export default function Flashcards() {
     const next = cards.filter((c) => c.id !== id);
     setCards(next);
     saveFlashcardsToStorage(next);
-    void deleteFlashcardFromSupabase(id, userId);
+    void (async () => {
+      await deleteFlashcardFromSupabase(id, userId);
+      await pullLatestFlashcards(userId);
+    })();
     setFlipped(false);
     setSelfCheckInput('');
     setStudyIndex(0);

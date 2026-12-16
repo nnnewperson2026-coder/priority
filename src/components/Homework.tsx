@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -41,6 +42,7 @@ const CACHED_ACTIVE_USER_KEY = 'priority_active_user_v1';
 const DATA_SYNC_EVENT = 'priority:data-updated';
 const SCHEDULE_HYDRATED_EVENT = 'priority:schedule-hydrated';
 const AI_DRAFT_PROMPT_STORAGE_KEY = 'priority_ai_draft_prompt_v1';
+const AUTO_POLL_INTERVAL_MS = 30_000;
 
 const LEFT_PAGE_DAYS = ['Понедельник', 'Вторник', 'Среда'] as const;
 const RIGHT_PAGE_BASE_DAYS = ['Четверг', 'Пятница'] as const;
@@ -485,6 +487,22 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     }
   }, []);
 
+  const pullLatestHomework = useCallback(
+    async (uidHint?: string | null) => {
+      const resolvedUid = await resolveSupabaseUserId(uidHint ?? userId);
+      if (resolvedUid) {
+        setUserId(resolvedUid);
+      }
+      const synced = await syncHomeworkWithSupabase(
+        readAllHomework(),
+        resolvedUid
+      );
+      setItems(synced);
+      return synced;
+    },
+    [userId]
+  );
+
   useEffect(() => {
     let active = true;
 
@@ -508,11 +526,30 @@ export default function Homework({ onNavigate }: HomeworkProps) {
       void runSyncForUser(uid);
     });
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        reloadFromStorage();
+        void runSyncForUser(readCachedUserId());
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runSyncForUser(readCachedUserId());
+      }
+    }, AUTO_POLL_INTERVAL_MS);
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
       authSub?.data.subscription.unsubscribe();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [initialUserId]);
+  }, [initialUserId, reloadFromStorage]);
 
   useEffect(() => {
     window.addEventListener(DATA_SYNC_EVENT, reloadFromStorage);
@@ -537,9 +574,12 @@ export default function Homework({ onNavigate }: HomeworkProps) {
       } catch {
         // ignore
       }
-      void upsertHomeworkToSupabase(targetItem, userId);
+      void (async () => {
+        await upsertHomeworkToSupabase(targetItem, userId);
+        await pullLatestHomework(userId);
+      })();
     },
-    [userId]
+    [userId, pullLatestHomework]
   );
 
   const handleToggleSaturdaySetting = (nextVal: boolean) => {
@@ -690,7 +730,10 @@ export default function Homework({ onNavigate }: HomeworkProps) {
     } catch {
       // ignore
     }
-    void deleteHomeworkFromSupabase(id, userId);
+    void (async () => {
+      await deleteHomeworkFromSupabase(id, userId);
+      await pullLatestHomework(userId);
+    })();
   };
 
   const changePriority = (id: string, nextPriority: HomeworkPriority) => {
