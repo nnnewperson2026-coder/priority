@@ -191,6 +191,14 @@ function clamp1to10(val: number): number {
   return rounded;
 }
 
+function roundRb1to10(val: number): number {
+  const floor = Math.floor(val);
+  const fraction = val - floor;
+  return fraction >= 0.5 - 1e-9
+    ? clamp1to10(floor + 1)
+    : clamp1to10(floor);
+}
+
 function normalizeWorkType(raw?: unknown): WorkType {
   const str = safeStr(raw);
   if (str && (WORK_TYPES as readonly string[]).includes(str)) {
@@ -561,15 +569,104 @@ export function saveHomeworkToStorage(items: HomeworkItem[]): void {
   }
 }
 
+function computeAverageSummaryForAi(
+  desiredAverage: number,
+  subjects: Array<{
+    name: string;
+    q1: number | null;
+    q2: number | null;
+    q3: number | null;
+    q4: number | null;
+    yearGrade: number | null;
+    targetGrade: number | null;
+  }>,
+  grades: GradeEntry[]
+): {
+  currentAverage: number | null;
+  desiredAverage: number;
+  diffToGoal: number | null;
+  basis: string;
+} {
+  const yearVals = subjects
+    .map((s) => s.yearGrade)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+
+  if (yearVals.length > 0) {
+    const currentAverage = Number(
+      (yearVals.reduce((a, b) => a + b, 0) / yearVals.length).toFixed(2)
+    );
+    return {
+      currentAverage,
+      desiredAverage,
+      diffToGoal: Number((currentAverage - desiredAverage).toFixed(2)),
+      basis: 'по годовым оценкам предметов',
+    };
+  }
+
+  const bySubject = new Map<string, number[]>();
+  for (const g of grades) {
+    if (typeof g.value !== 'number' || !Number.isFinite(g.value)) continue;
+    const key =
+      safeStr(g.subjectId).trim() ||
+      safeStr(g.subjectName).trim().toLowerCase() ||
+      'unknown';
+    const arr = bySubject.get(key) ?? [];
+    arr.push(clamp1to10(g.value));
+    bySubject.set(key, arr);
+  }
+
+  const roundedSubjectAvgs: number[] = [];
+  bySubject.forEach((vals) => {
+    if (vals.length > 0) {
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      roundedSubjectAvgs.push(roundRb1to10(avg));
+    }
+  });
+
+  if (roundedSubjectAvgs.length > 0) {
+    const currentAverage = Number(
+      (
+        roundedSubjectAvgs.reduce((a, b) => a + b, 0) / roundedSubjectAvgs.length
+      ).toFixed(2)
+    );
+    return {
+      currentAverage,
+      desiredAverage,
+      diffToGoal: Number((currentAverage - desiredAverage).toFixed(2)),
+      basis: `по округлённым баллам ${roundedSubjectAvgs.length} предметов`,
+    };
+  }
+
+  return {
+    currentAverage: null,
+    desiredAverage,
+    diffToGoal: null,
+    basis: 'оценок пока нет',
+  };
+}
+
 function buildStudentContextText(): string {
   let subjectsSummary = 'Нет данных о предметах';
   let subjectNames: string[] = [];
+  let desiredAverage = 8.0;
+  let parsedSubjects: Array<{
+    name: string;
+    q1: number | null;
+    q2: number | null;
+    q3: number | null;
+    q4: number | null;
+    yearGrade: number | null;
+    targetGrade: number | null;
+  }> = [];
 
   try {
     const rawSubjects = window.localStorage.getItem(SUBJECTS_STORAGE_KEY);
     if (rawSubjects) {
       const parsed = JSON.parse(rawSubjects) as {
         desiredAverage?: number;
+        completedQuarters?: number[];
+        lockedQuarters?: number[];
+        yearCalculated?: boolean;
         subjects?: Array<{
           name?: string;
           q1?: number | null;
@@ -580,21 +677,31 @@ function buildStudentContextText(): string {
           targetGrade?: number | null;
         }>;
       };
+      if (
+        typeof parsed.desiredAverage === 'number' &&
+        Number.isFinite(parsed.desiredAverage)
+      ) {
+        desiredAverage = parsed.desiredAverage;
+      }
       if (Array.isArray(parsed.subjects)) {
-        subjectNames = parsed.subjects
-          .map((s) => safeStr(s.name).trim())
+        parsedSubjects = parsed.subjects.map((s) => ({
+          name: safeStr(s.name),
+          q1: s.q1 ?? null,
+          q2: s.q2 ?? null,
+          q3: s.q3 ?? null,
+          q4: s.q4 ?? null,
+          yearGrade: s.yearGrade ?? null,
+          targetGrade: s.targetGrade ?? null,
+        }));
+        subjectNames = parsedSubjects
+          .map((s) => s.name.trim())
           .filter((n): n is string => Boolean(n));
         subjectsSummary = JSON.stringify({
-          desiredAverage: parsed.desiredAverage ?? null,
-          subjects: parsed.subjects.map((s) => ({
-            name: safeStr(s.name),
-            q1: s.q1 ?? null,
-            q2: s.q2 ?? null,
-            q3: s.q3 ?? null,
-            q4: s.q4 ?? null,
-            yearGrade: s.yearGrade ?? null,
-            targetGrade: s.targetGrade ?? null,
-          })),
+          desiredAverage,
+          completedQuarters: parsed.completedQuarters ?? [],
+          lockedQuarters: parsed.lockedQuarters ?? [],
+          yearCalculated: Boolean(parsed.yearCalculated),
+          subjects: parsedSubjects,
         });
       }
     }
@@ -602,6 +709,7 @@ function buildStudentContextText(): string {
     // ignore
   }
 
+  let fullGradesList: GradeEntry[] = [];
   let recentGrades: Array<{
     subjectName: string;
     value: number;
@@ -614,6 +722,7 @@ function buildStudentContextText(): string {
     if (rawGrades) {
       const parsed = JSON.parse(rawGrades) as GradeEntry[];
       if (Array.isArray(parsed)) {
+        fullGradesList = parsed;
         recentGrades = parsed.slice(0, 25).map((g) => ({
           subjectName: safeStr(g.subjectName),
           value: Number(g.value) || 0,
@@ -626,6 +735,12 @@ function buildStudentContextText(): string {
   } catch {
     // ignore
   }
+
+  const avgStats = computeAverageSummaryForAi(
+    desiredAverage,
+    parsedSubjects,
+    fullGradesList
+  );
 
   let scheduleSummary = '{}';
   let saturdayEnabled = false;
@@ -644,6 +759,7 @@ function buildStudentContextText(): string {
 
   return [
     `Сегодняшняя дата: ${getTodayIsoDate()}`,
+    `СВОДКА ПО СРЕДНЕМУ БАЛЛУ: текущий СБ = ${avgStats.currentAverage !== null ? avgStats.currentAverage.toFixed(2) : 'нет данных'} (${avgStats.basis}), желаемый СБ = ${avgStats.desiredAverage.toFixed(1)}, разница к цели = ${avgStats.diffToGoal !== null ? (avgStats.diffToGoal >= 0 ? `+${avgStats.diffToGoal.toFixed(2)}` : avgStats.diffToGoal.toFixed(2)) : 'нет данных'}.`,
     `Суббота в расписании включена: ${saturdayEnabled ? 'да' : 'нет'}`,
     `Список предметов пользователя: ${subjectNames.join(', ') || 'стандартный набор РБ'}`,
     `Предметы, четверти и цели: ${subjectsSummary}`,
@@ -784,6 +900,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
   let subjectsObj: {
     desiredAverage: number;
     completedQuarters: number[];
+    lockedQuarters: number[];
     yearCalculated: boolean;
     subjects: Array<{
       id: string;
@@ -798,6 +915,7 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
   } = {
     desiredAverage: 8,
     completedQuarters: [],
+    lockedQuarters: [],
     yearCalculated: false,
     subjects: [],
   };
@@ -812,6 +930,9 @@ export function applyAiActions(actions: readonly ExtendedAiAction[]): string[] {
             typeof parsed.desiredAverage === 'number' ? parsed.desiredAverage : 8,
           completedQuarters: Array.isArray(parsed.completedQuarters)
             ? parsed.completedQuarters
+            : [],
+          lockedQuarters: Array.isArray(parsed.lockedQuarters)
+            ? parsed.lockedQuarters
             : [],
           yearCalculated: Boolean(parsed.yearCalculated),
           subjects: Array.isArray(parsed.subjects) ? parsed.subjects : [],
@@ -1296,6 +1417,7 @@ function buildSystemInstruction(memorySummary = ''): string {
   return [
     'Ты — ИИ-ассистент учебного приложения Priority для школьника (белорусская 10-балльная шкала).',
     nameRule,
+    'ВСЕГДА опирайся на средний балл ученика (текущий СБ, желаемый СБ, разницу к цели и баллы по предметам/четвертям): учитывай их при расстановке приоритетов, разборе слабых тем, составлении планов подтягивания и комментариях к успехам/просадкам.',
     'Ты помнишь контекст этой беседы и все тесты, которые уже создавались в этом чате (вопросы, варианты, верные ответы и пояснения). Если ученик спрашивает, почему в тесте неправильно, просит разобрать конкретный вопрос или повторить тест — опирайся прямо на этот тест из истории.',
     'Ты видишь предметы, четверти, цели, оценки, расписание и домашку ученика.',
     'Твоя задача: разбирать параграфы и конспекты (в том числе по одному или нескольким прикреплённым фото страниц учебника или тетради), заполнять расписание уроков по фото или тексту (полностью на день или неделю), делать понятные выжимки, давать мини-тесты, подробно и понятно разбирать ошибки в тестах, расставлять приоритеты по баллам и целям, а также обновлять данные через actions.',

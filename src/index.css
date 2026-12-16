@@ -2,17 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
-html {
-  scrollbar-width: none;
-}
-
-html::-webkit-scrollbar,
-body::-webkit-scrollbar,
-*::-webkit-scrollbar {
-  display: none;
-}
-
-body,
-.hide-scrollbar {
-  scrollbar-width: none;
+html,
+body {
+  background-color: #020617;
+  color: #ffffff;
+  max-width: 100%;
+  overflow-x: clip;
 }

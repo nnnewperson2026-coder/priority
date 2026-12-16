@@ -10,6 +10,7 @@ import {
   Lock,
   Calculator,
 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 import type {
   ArchivedGradeEntry,
   QuarterGrade,
@@ -38,6 +39,8 @@ interface SubjectsStorageData {
 const SUBJECTS_STORAGE_KEY = 'priority_subjects_rb_v1';
 const GRADES_STORAGE_KEY = 'priority_grades_rb_v1';
 const ARCHIVE_STORAGE_KEY = 'priority_quarters_archive_rb_v1';
+const CACHED_ACTIVE_USER_KEY = 'priority_active_user_v1';
+const USER_STATE_TABLE = 'user_state';
 const DATA_SYNC_EVENT = 'priority:data-updated';
 
 const ALL_QUARTERS: readonly QuarterNumber[] = [1, 2, 3, 4];
@@ -130,15 +133,7 @@ function normalizeCompletedQuarters(raw: unknown): QuarterNumber[] {
       set.add(item);
     }
   }
-  const ordered: QuarterNumber[] = [];
-  for (const q of ALL_QUARTERS) {
-    if (set.has(q)) {
-      ordered.push(q);
-    } else {
-      break;
-    }
-  }
-  return ordered;
+  return ALL_QUARTERS.filter((q) => set.has(q));
 }
 
 function getNextActiveQuarter(
@@ -479,6 +474,71 @@ function notifyDataUpdated(): void {
   }
 }
 
+async function getCurrentUserIdForDb(): Promise<string | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (!error && data.user?.id) {
+      return data.user.id;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const rawCached = window.localStorage.getItem(CACHED_ACTIVE_USER_KEY);
+    if (rawCached) {
+      const parsed = JSON.parse(rawCached) as { id?: unknown };
+      if (typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function syncAllToSupabase(params: {
+  subjectsPayload: SubjectsStorageData;
+  currentGrades?: RawGradeItem[];
+  archivedGrades?: ArchivedGradeEntry[];
+}): Promise<void> {
+  if (!supabase) return;
+  const userId = await getCurrentUserIdForDb();
+  if (!userId) return;
+
+  try {
+    const row: Record<string, unknown> = {
+      user_id: userId,
+      subjects_data: params.subjectsPayload,
+      updated_at: new Date().toISOString(),
+    };
+    if (params.currentGrades !== undefined) {
+      row.grades_data = params.currentGrades;
+    }
+    if (params.archivedGrades !== undefined) {
+      row.quarters_archive = params.archivedGrades;
+    }
+
+    const { error } = await supabase
+      .from(USER_STATE_TABLE)
+      .upsert(row, { onConflict: 'user_id' });
+
+    if (error && (params.currentGrades !== undefined || params.archivedGrades !== undefined)) {
+      await supabase.from(USER_STATE_TABLE).upsert(
+        {
+          user_id: userId,
+          subjects_data: params.subjectsPayload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      );
+    }
+  } catch {
+    // Игнорируем сетевые ошибки
+  }
+}
+
 function matchGradeToSubject(
   grade: RawGradeItem,
   subjects: readonly SubjectItem[]
@@ -530,9 +590,16 @@ export default function Subjects() {
   );
 
   const [isConfirmCloseOpen, setIsConfirmCloseOpen] = useState<boolean>(false);
+  const [isConfirmSkipOpen, setIsConfirmSkipOpen] = useState<boolean>(false);
   const [isConfirmDeleteAllOpen, setIsConfirmDeleteAllOpen] =
     useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const [editingCell, setEditingCell] = useState<{
+    subjectId: string;
+    quarter: QuarterNumber;
+  } | null>(null);
+  const [editingDraft, setEditingDraft] = useState<string>('');
 
   const [newSubjectName, setNewSubjectName] = useState<string>('');
   const [newSubjectTarget, setNewSubjectTarget] = useState<string>('8');
@@ -542,33 +609,55 @@ export default function Subjects() {
     [completedQuarters]
   );
 
-  const allFourQuartersCompleted = completedQuarters.length === 4;
+  const allFourQuartersCompleted =
+    completedQuarters.length === 4 ||
+    subjects.every(
+      (s) => s.q1 !== null && s.q2 !== null && s.q3 !== null && s.q4 !== null
+    );
 
   const refreshGradesAndArchiveMeta = useCallback(() => {
     setRawCurrentGrades(loadRawCurrentGradesFromStorage());
     setArchivedCount(loadArchiveFromStorage().length);
   }, []);
 
+  const writeSubjectsNow = useCallback((payload: SubjectsStorageData) => {
+    try {
+      window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(payload));
+      notifyDataUpdated();
+      void syncAllToSupabase({ subjectsPayload: payload });
+    } catch {
+      // Игнорируем ошибки хранилища
+    }
+  }, []);
+
   useEffect(() => {
+    const syncFromStorage = () => {
+      refreshGradesAndArchiveMeta();
+      const fresh = loadSubjectsFromStorage();
+      setDesiredAverage(fresh.desiredAverage);
+      setCompletedQuarters(fresh.completedQuarters);
+      setYearCalculated(fresh.yearCalculated);
+      setSubjects(fresh.subjects);
+    };
+
     const onStorage = (e: StorageEvent) => {
       if (
         e.key === GRADES_STORAGE_KEY ||
         e.key === ARCHIVE_STORAGE_KEY ||
+        e.key === SUBJECTS_STORAGE_KEY ||
         e.key === null
       ) {
-        refreshGradesAndArchiveMeta();
-      }
-      if (e.key === SUBJECTS_STORAGE_KEY) {
-        const fresh = loadSubjectsFromStorage();
-        setDesiredAverage(fresh.desiredAverage);
-        setCompletedQuarters(fresh.completedQuarters);
-        setYearCalculated(fresh.yearCalculated);
-        setSubjects(fresh.subjects);
+        syncFromStorage();
       }
     };
 
     const onCustomSync = () => {
       refreshGradesAndArchiveMeta();
+      const fresh = loadSubjectsFromStorage();
+      setDesiredAverage(fresh.desiredAverage);
+      setCompletedQuarters(fresh.completedQuarters);
+      setYearCalculated(fresh.yearCalculated);
+      setSubjects(fresh.subjects);
     };
 
     window.addEventListener('storage', onStorage);
@@ -578,21 +667,6 @@ export default function Subjects() {
       window.removeEventListener(DATA_SYNC_EVENT, onCustomSync);
     };
   }, [refreshGradesAndArchiveMeta]);
-
-  useEffect(() => {
-    try {
-      const payload: SubjectsStorageData = {
-        desiredAverage,
-        completedQuarters,
-        yearCalculated,
-        subjects,
-      };
-      window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(payload));
-      notifyDataUpdated();
-    } catch {
-      // Игнорируем ошибки хранилища
-    }
-  }, [desiredAverage, completedQuarters, yearCalculated, subjects]);
 
   const currentGradesBySubjectId = useMemo(() => {
     const map = new Map<string, number[]>();
@@ -618,14 +692,71 @@ export default function Subjects() {
     if (!Number.isFinite(parsed)) return;
     const clamped = Math.min(10, Math.max(1, Number(parsed.toFixed(1))));
     setDesiredAverage(clamped);
+    writeSubjectsNow({
+      desiredAverage: clamped,
+      completedQuarters,
+      yearCalculated,
+      subjects,
+    });
   };
 
   const updateTargetGrade = (id: string, rawValue: string) => {
     const parsed = parseGrade1to10OrNull(rawValue);
-    setSubjects((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, targetGrade: parsed } : item
-      )
+    const updated = subjects.map((item) =>
+      item.id === id ? { ...item, targetGrade: parsed } : item
+    );
+    setSubjects(updated);
+    writeSubjectsNow({
+      desiredAverage,
+      completedQuarters,
+      yearCalculated,
+      subjects: updated,
+    });
+  };
+
+  const startEditingPastQuarter = (
+    subject: SubjectItem,
+    qNum: QuarterNumber
+  ) => {
+    const qKey = QUARTER_KEYS[qNum];
+    const currentVal = subject[qKey];
+    setEditingCell({ subjectId: subject.id, quarter: qNum });
+    setEditingDraft(currentVal !== null ? String(currentVal) : '');
+  };
+
+  const commitEditingPastQuarter = () => {
+    if (!editingCell) return;
+    const { subjectId, quarter } = editingCell;
+    const qKey = QUARTER_KEYS[quarter];
+    const parsedVal = parseGrade1to10OrNull(editingDraft);
+
+    const updated = subjects.map((subj) => {
+      if (subj.id !== subjectId) return subj;
+      const nextSubj: SubjectItem = {
+        ...subj,
+        [qKey]: parsedVal,
+      };
+      if (yearCalculated) {
+        nextSubj.yearGrade = calcFinalYearFromFourQuarters(nextSubj);
+      }
+      return nextSubj;
+    });
+
+    setSubjects(updated);
+    setEditingCell(null);
+    setEditingDraft('');
+
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage,
+      completedQuarters,
+      yearCalculated,
+      subjects: updated,
+    };
+    writeSubjectsNow(nextPayload);
+    setStatusMessage(
+      parsedVal !== null
+        ? `Оценка за ${quarter}-ю четверть обновлена: ${parsedVal}.`
+        : `Оценка за ${quarter}-ю четверть очищена.`
     );
   };
 
@@ -646,24 +777,48 @@ export default function Subjects() {
       targetGrade: targetParsed,
     };
 
-    setSubjects((prev) => [...prev, created]);
+    const updated = [...subjects, created];
+    setSubjects(updated);
     setNewSubjectName('');
     setNewSubjectTarget('8');
     setStatusMessage(null);
+    writeSubjectsNow({
+      desiredAverage,
+      completedQuarters,
+      yearCalculated,
+      subjects: updated,
+    });
   };
 
   const handleDeleteSubject = (id: string) => {
-    setSubjects((prev) => prev.filter((item) => item.id !== id));
+    const updated = subjects.filter((item) => item.id !== id);
+    setSubjects(updated);
     setStatusMessage(null);
+    writeSubjectsNow({
+      desiredAverage,
+      completedQuarters,
+      yearCalculated,
+      subjects: updated,
+    });
   };
 
   const handleResetToDefault = () => {
+    const defaults = createDefaultSubjects();
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage: 8.0,
+      completedQuarters: [],
+      yearCalculated: false,
+      subjects: defaults,
+    };
     setDesiredAverage(8.0);
     setCompletedQuarters([]);
     setYearCalculated(false);
-    setSubjects(createDefaultSubjects());
+    setSubjects(defaults);
+    setEditingCell(null);
     setIsConfirmCloseOpen(false);
+    setIsConfirmSkipOpen(false);
     setIsConfirmDeleteAllOpen(false);
+    writeSubjectsNow(nextPayload);
     setStatusMessage(
       'Список сброшен к 16 предметам, прогресс четвертей начат с 1-й четверти.'
     );
@@ -678,18 +833,44 @@ export default function Subjects() {
       // Игнорируем ошибки хранилища
     }
 
+    const defaults = createDefaultSubjects();
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage: 8.0,
+      completedQuarters: [],
+      yearCalculated: false,
+      subjects: defaults,
+    };
     setDesiredAverage(8.0);
     setCompletedQuarters([]);
     setYearCalculated(false);
-    setSubjects(createDefaultSubjects());
+    setSubjects(defaults);
     setRawCurrentGrades([]);
     setArchivedCount(0);
+    setEditingCell(null);
     setIsConfirmCloseOpen(false);
+    setIsConfirmSkipOpen(false);
     setIsConfirmDeleteAllOpen(false);
+
+    try {
+      window.localStorage.setItem(
+        SUBJECTS_STORAGE_KEY,
+        JSON.stringify(nextPayload)
+      );
+      window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify([]));
+      window.localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify([]));
+    } catch {
+      // ignore
+    }
+
+    notifyDataUpdated();
+    void syncAllToSupabase({
+      subjectsPayload: nextPayload,
+      currentGrades: [],
+      archivedGrades: [],
+    });
     setStatusMessage(
       'Все данные удалены: четверти, годовые оценки, текущие отметки и архив очищены.'
     );
-    notifyDataUpdated();
   };
 
   const handleConfirmCloseActiveQuarter = () => {
@@ -707,7 +888,7 @@ export default function Subjects() {
       const calc = calcAverageRounded(subjectCurrentGrades);
 
       const quarterValue: QuarterGrade =
-        calc.rounded !== null ? calc.rounded : null;
+        calc.rounded !== null ? calc.rounded : subj[quarterField];
 
       return {
         ...subj,
@@ -758,15 +939,21 @@ export default function Subjects() {
       });
     });
 
-    const nextCompleted: QuarterNumber[] = [
-      ...completedQuarters,
-      quarterToClose,
-    ];
+    const nextCompleted: QuarterNumber[] = ALL_QUARTERS.filter(
+      (q) => completedQuarters.includes(q) || q === quarterToClose
+    );
     const existingArchive = loadArchiveFromStorage();
     const nextArchive =
       newArchivedEntries.length > 0
         ? [...newArchivedEntries, ...existingArchive]
         : existingArchive;
+
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage,
+      completedQuarters: nextCompleted,
+      yearCalculated: false,
+      subjects: updatedSubjects,
+    };
 
     try {
       window.localStorage.setItem(
@@ -774,6 +961,10 @@ export default function Subjects() {
         JSON.stringify(nextArchive)
       );
       window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify([]));
+      window.localStorage.setItem(
+        SUBJECTS_STORAGE_KEY,
+        JSON.stringify(nextPayload)
+      );
     } catch {
       // Игнорируем ошибки хранилища
     }
@@ -783,14 +974,84 @@ export default function Subjects() {
     setYearCalculated(false);
     setRawCurrentGrades([]);
     setArchivedCount(nextArchive.length);
+    setEditingCell(null);
     setIsConfirmCloseOpen(false);
+    setIsConfirmSkipOpen(false);
     notifyDataUpdated();
+    void syncAllToSupabase({
+      subjectsPayload: nextPayload,
+      currentGrades: [],
+      archivedGrades: nextArchive,
+    });
 
     const nextQ = getNextActiveQuarter(nextCompleted);
     setStatusMessage(
       nextQ !== null
         ? `${quarterToClose}-я четверть завершена (${newArchivedEntries.length} оценок перенесено в архив «Оценок»). Активна ${nextQ}-я четверть.`
         : `4-я четверть завершена (${newArchivedEntries.length} оценок перенесено в архив «Оценок»). Все 4 четверти закрыты — теперь доступен подсчёт годового балла.`
+    );
+  };
+
+  const handleSkipActiveQuarter = () => {
+    if (activeQuarter === null || completedQuarters.includes(activeQuarter)) {
+      setIsConfirmSkipOpen(false);
+      return;
+    }
+
+    const quarterToSkip = activeQuarter;
+    const quarterField = QUARTER_KEYS[quarterToSkip];
+
+    const updatedSubjects: SubjectItem[] = subjects.map((subj) => {
+      const subjectCurrentGrades = currentGradesBySubjectId.get(subj.id) ?? [];
+      const calc = calcAverageRounded(subjectCurrentGrades);
+
+      return {
+        ...subj,
+        [quarterField]:
+          calc.rounded !== null ? calc.rounded : subj[quarterField],
+        yearGrade: null,
+      };
+    });
+
+    const nextCompleted: QuarterNumber[] = ALL_QUARTERS.filter(
+      (q) => completedQuarters.includes(q) || q === quarterToSkip
+    );
+
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage,
+      completedQuarters: nextCompleted,
+      yearCalculated: false,
+      subjects: updatedSubjects,
+    };
+
+    try {
+      window.localStorage.setItem(GRADES_STORAGE_KEY, JSON.stringify([]));
+      window.localStorage.setItem(
+        SUBJECTS_STORAGE_KEY,
+        JSON.stringify(nextPayload)
+      );
+    } catch {
+      // Игнорируем ошибки хранилища
+    }
+
+    setSubjects(updatedSubjects);
+    setCompletedQuarters(nextCompleted);
+    setYearCalculated(false);
+    setRawCurrentGrades([]);
+    setEditingCell(null);
+    setIsConfirmSkipOpen(false);
+    setIsConfirmCloseOpen(false);
+    notifyDataUpdated();
+    void syncAllToSupabase({
+      subjectsPayload: nextPayload,
+      currentGrades: [],
+    });
+
+    const nextQ = getNextActiveQuarter(nextCompleted);
+    setStatusMessage(
+      nextQ !== null
+        ? `${quarterToSkip}-я четверть пропущена и закрыта. Активна ${nextQ}-я четверть.`
+        : `${quarterToSkip}-я четверть пропущена. Все 4 четверти закрыты — можно считать годовой балл.`
     );
   };
 
@@ -802,8 +1063,16 @@ export default function Subjects() {
       yearGrade: calcFinalYearFromFourQuarters(subj),
     }));
 
+    const nextPayload: SubjectsStorageData = {
+      desiredAverage,
+      completedQuarters,
+      yearCalculated: true,
+      subjects: updated,
+    };
+
     setSubjects(updated);
     setYearCalculated(true);
+    writeSubjectsNow(nextPayload);
     setStatusMessage(
       'Годовой балл рассчитан по всем 4 четвертям (округление от 0.5 вверх).'
     );
@@ -836,10 +1105,9 @@ export default function Subjects() {
     const targetAverage =
       targetValues.length > 0
         ? Number(
-            (
-              targetValues.reduce((acc, cur) => acc + cur, 0) /
-              targetValues.length
-            ).toFixed(2)
+            (targetValues.reduce((acc, cur) => acc + cur, 0) / targetValues.length).toFixed(
+              2
+            )
           )
         : null;
 
@@ -931,8 +1199,8 @@ export default function Subjects() {
             Предметы
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Последовательное закрытие четвертей по оценкам из «Оценок» и расчёт
-            года после 4-й четверти
+            Последовательное закрытие четвертей, правка прошлых четвертей и
+            расчёт года по 4 четвертям
           </p>
         </div>
 
@@ -952,6 +1220,7 @@ export default function Subjects() {
             onClick={() => {
               setIsConfirmDeleteAllOpen((prev) => !prev);
               setIsConfirmCloseOpen(false);
+              setIsConfirmSkipOpen(false);
             }}
             className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2 text-xs font-medium text-rose-300 transition-colors hover:border-rose-500/60 hover:bg-rose-950/50 hover:text-rose-200"
             title="Полностью очистить текущие оценки, четверти и архив"
@@ -1109,9 +1378,9 @@ export default function Subjects() {
                 : 'Все 4 четверти завершены'}
             </h2>
             <p className="text-xs leading-5 text-slate-400">
-              Закрытые четверти блокируются. При завершении активной четверти
-              оценки переносятся в архив раздела «Оценки», а текущие оценки
-              очищаются.
+              При завершении активной четверти оценки переносятся в архив
+              раздела «Оценки», а текущие оценки очищаются. Оценку закрытой
+              четверти можно изменить по клику на ячейку.
             </p>
           </div>
 
@@ -1127,10 +1396,10 @@ export default function Subjects() {
                     type="button"
                     disabled
                     aria-disabled="true"
-                    title={`${qNum}-я четверть уже завершена и заблокирована`}
-                    className="inline-flex min-h-[40px] cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs font-medium text-slate-500 opacity-75 sm:px-3.5"
+                    title={`${qNum}-я четверть завершена (оценки в таблице можно редактировать по клику)`}
+                    className="inline-flex min-h-[40px] cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs font-medium text-slate-400 opacity-85 sm:px-3.5"
                   >
-                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                     <span>{qNum} четв. закрыта</span>
                   </button>
                 );
@@ -1138,18 +1407,35 @@ export default function Subjects() {
 
               if (isCurrentActive) {
                 return (
-                  <button
+                  <div
                     key={qNum}
-                    type="button"
-                    onClick={() => {
-                      setIsConfirmCloseOpen((prev) => !prev);
-                      setIsConfirmDeleteAllOpen(false);
-                    }}
-                    className="col-span-2 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:col-span-1"
+                    className="col-span-2 flex flex-wrap gap-2 sm:col-span-1"
                   >
-                    <Flag className="h-3.5 w-3.5 shrink-0" />
-                    <span>Завершить {qNum}-ю четверть</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsConfirmCloseOpen((prev) => !prev);
+                        setIsConfirmSkipOpen(false);
+                        setIsConfirmDeleteAllOpen(false);
+                      }}
+                      className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                    >
+                      <Flag className="h-3.5 w-3.5 shrink-0" />
+                      <span>Завершить {qNum}-ю</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsConfirmSkipOpen((prev) => !prev);
+                        setIsConfirmCloseOpen(false);
+                        setIsConfirmDeleteAllOpen(false);
+                      }}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-950/45"
+                      title={`Пропустить ${qNum}-ю четверть`}
+                    >
+                      Пропустить
+                    </button>
+                  </div>
                 );
               }
 
@@ -1175,7 +1461,7 @@ export default function Subjects() {
               title={
                 allFourQuartersCompleted
                   ? 'Рассчитать итоговый годовой балл по всем 4 четвертям'
-                  : 'Доступно только после завершения всех 4 четвертей'
+                  : 'Доступно после заполнения или завершения всех 4 четвертей'
               }
               className={`col-span-2 inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:col-span-1 ${
                 allFourQuartersCompleted
@@ -1204,8 +1490,7 @@ export default function Subjects() {
                 <strong>«{activeQuarter} четв.»</strong>, текущие оценки (
                 <strong>{stats.currentGradesTotal} шт.</strong>) перейдут в
                 архив {activeQuarter}-й четверти во вкладке «Оценки», а список
-                текущих оценок очистится. Повторно закрыть {activeQuarter}-ю
-                четверть будет нельзя.
+                текущих оценок очистится.
               </p>
             </div>
 
@@ -1223,6 +1508,40 @@ export default function Subjects() {
                 className="min-h-[40px] flex-1 cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:flex-initial"
               >
                 Подтвердить завершение
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isConfirmSkipOpen && activeQuarter !== null && (
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-amber-500/35 bg-amber-950/20 p-4 sm:flex-row sm:items-center">
+            <div className="space-y-1 text-xs leading-5 text-slate-200">
+              <div className="font-semibold text-amber-300">
+                Пропустить {activeQuarter}-ю четверть?
+              </div>
+              <p className="text-slate-300">
+                {activeQuarter}-я четверть закроется и переведёт вас на{' '}
+                {activeQuarter < 4
+                  ? `${activeQuarter + 1}-ю четверть`
+                  : 'итоговый расчёт года'}
+                .
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsConfirmSkipOpen(false)}
+                className="min-h-[40px] flex-1 cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:text-white sm:flex-initial"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={handleSkipActiveQuarter}
+                className="min-h-[40px] flex-1 cursor-pointer rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-500 sm:flex-initial"
+              >
+                Пропустить четверть
               </button>
             </div>
           </div>
@@ -1286,11 +1605,12 @@ export default function Subjects() {
 
       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
         <div className="border-b border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs leading-5 text-slate-400">
-          Четверти <strong className="text-slate-200">1–4 четв.</strong> не
-          вводятся вручную: в активной четверти виден живой расчёт по текущим
-          оценкам из «Оценок», а фиксируется он при завершении четверти. Поле{' '}
-          <strong className="text-slate-200">«Год»</strong> появляется только
-          после закрытия всех 4 четвертей и расчёта года.
+          В активной четверти виден живой расчёт по текущим оценкам из
+          «Оценок», а фиксируется он при завершении четверти. По закрытым
+          четвертям <strong className="text-slate-200">1–4 четв.</strong>{' '}
+          можно кликнуть по оценке и поправить её (`1–10`). Поле{' '}
+          <strong className="text-slate-200">«Год»</strong> рассчитывается по
+          всем 4 четвертям.
         </div>
 
         <div className="overflow-x-auto">
@@ -1330,7 +1650,7 @@ export default function Subjects() {
                 const currentQuarterCalc = calcAverageRounded(subjCurrentGrades);
                 const displayedYearGrade = yearCalculated
                   ? subject.yearGrade
-                  : null;
+                  : calcFinalYearFromFourQuarters(subject);
 
                 return (
                   <tr
@@ -1362,6 +1682,40 @@ export default function Subjects() {
                       const isClosed = completedQuarters.includes(qNum);
                       const savedQuarterVal = subject[qKey];
                       const isCurrentActive = activeQuarter === qNum;
+                      const isEditingThis =
+                        editingCell?.subjectId === subject.id &&
+                        editingCell?.quarter === qNum;
+
+                      if (isEditingThis) {
+                        return (
+                          <td
+                            key={qNum}
+                            className="px-1 py-2 text-center sm:px-2 sm:py-2.5"
+                          >
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              step={1}
+                              autoFocus
+                              value={editingDraft}
+                              onChange={(e) => setEditingDraft(e.target.value)}
+                              onBlur={commitEditingPastQuarter}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitEditingPastQuarter();
+                                } else if (e.key === 'Escape') {
+                                  setEditingCell(null);
+                                  setEditingDraft('');
+                                }
+                              }}
+                              aria-label={`${subject.name}, редактировать ${qNum} четверть`}
+                              className="mx-auto h-9 w-11 rounded-lg border border-emerald-400 bg-slate-950 px-1 text-center text-xs font-bold text-white outline-none sm:w-14 sm:px-2 sm:text-sm"
+                            />
+                          </td>
+                        );
+                      }
 
                       const livePreviewVal =
                         !isClosed &&
@@ -1372,13 +1726,38 @@ export default function Subjects() {
 
                       const cellValue = isClosed
                         ? savedQuarterVal
-                        : livePreviewVal;
+                        : (savedQuarterVal ?? livePreviewVal);
 
-                      const tooltipText = isClosed
-                        ? savedQuarterVal !== null
-                          ? `Итоговая оценка за ${qNum}-ю четверть`
-                          : `${qNum}-я четверть закрыта (оценок по предмету не было)`
-                        : livePreviewVal !== null
+                      if (isClosed) {
+                        return (
+                          <td
+                            key={qNum}
+                            className="px-1 py-2 text-center sm:px-2 sm:py-2.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                startEditingPastQuarter(subject, qNum)
+                              }
+                              title={`Оценка за ${qNum}-ю четверть — нажми, чтобы изменить`}
+                              className={`mx-auto inline-flex h-9 w-11 cursor-pointer flex-col items-center justify-center rounded-lg border text-xs font-semibold transition sm:w-14 sm:text-sm ${
+                                savedQuarterVal !== null
+                                  ? 'border-slate-700 bg-slate-950 text-white hover:border-emerald-500/60'
+                                  : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-600 hover:text-white'
+                              }`}
+                            >
+                              <span>
+                                {savedQuarterVal !== null
+                                  ? savedQuarterVal
+                                  : '—'}
+                              </span>
+                            </button>
+                          </td>
+                        );
+                      }
+
+                      const tooltipText =
+                        livePreviewVal !== null
                           ? `Текущий расчёт по ${subjCurrentGrades.length} оценкам (среднее ${currentQuarterCalc.exact?.toFixed(2)}). Зафиксируется при закрытии ${qNum}-й четверти.`
                           : `${qNum}-я четверть ещё не завершена`;
 
@@ -1390,13 +1769,9 @@ export default function Subjects() {
                           <div
                             title={tooltipText}
                             className={`mx-auto inline-flex h-9 w-11 flex-col items-center justify-center rounded-lg border text-xs font-semibold select-none sm:w-14 sm:text-sm ${
-                              isClosed
-                                ? savedQuarterVal !== null
-                                  ? 'border-slate-700 bg-slate-950 text-white'
-                                  : 'border-slate-800 bg-slate-950/60 text-slate-500'
-                                : livePreviewVal !== null
-                                  ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
-                                  : 'border-slate-800/70 bg-slate-950/40 text-slate-600'
+                              livePreviewVal !== null
+                                ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
+                                : 'border-slate-800/70 bg-slate-950/40 text-slate-600'
                             }`}
                           >
                             <span>{cellValue !== null ? cellValue : '—'}</span>
@@ -1414,10 +1789,8 @@ export default function Subjects() {
                       <div
                         title={
                           allFourQuartersCompleted
-                            ? yearCalculated
-                              ? 'Итоговый годовой балл по 4 четвертям (округление от 0.5 вверх)'
-                              : 'Нажмите «Подсчитать годовой балл» выше'
-                            : 'Годовой балл доступен только после завершения всех 4 четвертей'
+                            ? 'Итоговый годовой балл по 4 четвертям (округление от 0.5 вверх)'
+                            : 'Годовой балл доступен после заполнения или закрытия всех 4 четвертей'
                         }
                         className={`mx-auto inline-flex h-9 w-11 items-center justify-center rounded-lg border text-xs font-bold select-none sm:w-14 sm:text-sm ${
                           displayedYearGrade !== null

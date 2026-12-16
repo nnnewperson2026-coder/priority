@@ -1,5 +1,6 @@
 import { useEffect, useState, type DragEvent } from 'react';
 import {
+  Bell,
   Bot,
   BookOpen,
   CalendarDays,
@@ -12,30 +13,35 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import Dashboard from './components/Dashboard';
+import Dashboard, { type DashboardPageId } from './components/Dashboard';
 import AuthScreen from './components/AuthScreen';
-import type { AuthUser, PageId } from './types';
+import type { AuthUser } from './types';
 import Schedule from './components/Schedule';
 import Grades from './components/Grades';
 import Subjects from './components/Subjects';
 import Homework from './components/Homework';
+import Reminders from './components/Reminders';
 import ProfileModal from './components/ProfileModal';
 import AiAssistant from './components/AiAssistant';
 import Flashcards from './components/Flashcards';
 import {
   getCachedActiveUser,
   normalizeUsername,
+  pullLatestStateFromCloud,
   restoreSessionFromCloud,
   signOutCloud,
   syncUserStateToCloud,
 } from './auth';
 
-const TOP_NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashboard }> = [
+type AppPageId = DashboardPageId;
+
+const TOP_NAV_ITEMS: Array<{ id: AppPageId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Главная', icon: LayoutDashboard },
   { id: 'subjects', label: 'Предметы', icon: BookOpen },
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
   { id: 'grades', label: 'Оценки', icon: GraduationCap },
   { id: 'homework', label: 'ДЗ', icon: CheckSquare },
+  { id: 'reminders', label: 'Напоминания', icon: Bell },
   { id: 'flashcards', label: 'Карточки', icon: Layers },
   { id: 'ai', label: 'ИИ-чат', icon: Bot },
 ];
@@ -44,9 +50,7 @@ const NAV_ORDER_STORAGE_PREFIX = 'priority_top_nav_order_v1_';
 
 function loadOrderedNavItems(userId?: string | null) {
   try {
-    const raw = window.localStorage.getItem(
-      `${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`
-    );
+    const raw = window.localStorage.getItem(`${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`);
     if (!raw) return TOP_NAV_ITEMS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return TOP_NAV_ITEMS;
@@ -56,7 +60,7 @@ function loadOrderedNavItems(userId?: string | null) {
 
     for (const id of parsed) {
       if (typeof id === 'string') {
-        const found = mapById.get(id as PageId);
+        const found = mapById.get(id as AppPageId);
         if (found && !ordered.some((x) => x.id === found.id)) {
           ordered.push(found);
         }
@@ -91,15 +95,15 @@ function saveOrderedNavItems(
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getCachedActiveUser());
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
+  const [activePage, setActivePage] = useState<AppPageId>('dashboard');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [customNavOrder, setCustomNavOrder] = useState<{
     userKey: string;
-    order: PageId[];
+    order: AppPageId[];
   } | null>(null);
-  const [draggedId, setDraggedId] = useState<PageId | null>(null);
-  const [dragOverId, setDragOverId] = useState<PageId | null>(null);
+  const [draggedId, setDraggedId] = useState<AppPageId | null>(null);
+  const [dragOverId, setDragOverId] = useState<AppPageId | null>(null);
 
   const activeUserKey = currentUser?.id || 'guest';
 
@@ -144,43 +148,63 @@ export default function App() {
     if (!currentUser) return;
 
     let debounceTimer: number | undefined;
+    let isPullingFromCloud = false;
 
     const triggerSync = () => {
+      if (isPullingFromCloud) return;
       const latestUser = getCachedActiveUser() ?? currentUser;
       window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
         void syncUserStateToCloud(latestUser);
-      }, 500);
+      }, 300);
     };
 
-    const handleBeforeUnload = () => {
+    const flushNow = () => {
       window.clearTimeout(debounceTimer);
+      if (isPullingFromCloud) return;
       const latestUser = getCachedActiveUser() ?? currentUser;
       void syncUserStateToCloud(latestUser);
     };
 
+    const handleVisibilityChange = () => {
+      const latestUser = getCachedActiveUser() ?? currentUser;
+      if (!latestUser) return;
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      } else if (document.visibilityState === 'visible') {
+        isPullingFromCloud = true;
+        void pullLatestStateFromCloud(latestUser.id).finally(() => {
+          window.setTimeout(() => {
+            isPullingFromCloud = false;
+          }, 150);
+        });
+      }
+    };
+
     window.addEventListener('priority:data-updated', triggerSync);
     window.addEventListener('storage', triggerSync);
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.clearTimeout(debounceTimer);
       window.removeEventListener('priority:data-updated', triggerSync);
       window.removeEventListener('storage', triggerSync);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [currentUser]);
 
-  const handleNavigate = (page: PageId) => {
+  const handleNavigate = (page: AppPageId) => {
     const latestUser = getCachedActiveUser() ?? currentUser;
     if (latestUser) {
       void syncUserStateToCloud(latestUser);
     }
-    setActivePage(page);
+    setActivePage(page as AppPageId);
     setIsMenuOpen(false);
   };
 
-  const handleDragStart = (e: DragEvent<HTMLLIElement>, id: PageId) => {
+  const handleDragStart = (e: DragEvent<HTMLLIElement>, id: AppPageId) => {
     setDraggedId(id);
     e.dataTransfer.effectAllowed = 'move';
     try {
@@ -190,7 +214,7 @@ export default function App() {
     }
   };
 
-  const handleDragOver = (e: DragEvent<HTMLLIElement>, targetId: PageId) => {
+  const handleDragOver = (e: DragEvent<HTMLLIElement>, targetId: AppPageId) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverId !== targetId) {
@@ -198,12 +222,12 @@ export default function App() {
     }
   };
 
-  const handleDropOnItem = (e: DragEvent<HTMLLIElement>, targetId: PageId) => {
+  const handleDropOnItem = (e: DragEvent<HTMLLIElement>, targetId: AppPageId) => {
     e.preventDefault();
     let sourceId = draggedId;
     if (!sourceId) {
       try {
-        const rawData = e.dataTransfer.getData('text/plain') as PageId;
+        const rawData = e.dataTransfer.getData('text/plain') as AppPageId;
         if (TOP_NAV_ITEMS.some((x) => x.id === rawData)) {
           sourceId = rawData;
         }
@@ -264,7 +288,7 @@ export default function App() {
   const renderPage = () => {
     switch (activePage) {
       case 'dashboard':
-        return <Dashboard key={currentUser.id} />;
+        return <Dashboard key={currentUser.id} onNavigate={handleNavigate} />;
       case 'subjects':
         return <Subjects key={currentUser.id} />;
       case 'schedule':
@@ -272,23 +296,25 @@ export default function App() {
       case 'grades':
         return <Grades key={currentUser.id} />;
       case 'homework':
-        return <Homework key={currentUser.id} onNavigate={handleNavigate} />;
+        return <Homework key={currentUser.id} onNavigate={handleNavigate as never} />;
+      case 'reminders':
+        return <Reminders key={currentUser.id} />;
       case 'flashcards':
         return <Flashcards key={currentUser.id} />;
       case 'ai':
         return <AiAssistant key={currentUser.id} />;
       default:
-        return <Dashboard key={currentUser.id} />;
+        return <Dashboard key={currentUser.id} onNavigate={handleNavigate} />;
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <nav className="sticky top-0 z-40 flex items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/95 px-4 py-3.5 backdrop-blur md:px-8">
+    <div className="min-h-screen w-full overflow-x-clip bg-slate-950 text-white">
+      <nav className="sticky top-0 z-40 flex w-full items-center justify-between gap-2 bg-gradient-to-b from-slate-950/95 via-slate-950/65 to-transparent px-3 pt-2.5 pb-4 backdrop-blur-md md:border-b md:border-slate-800/80 md:bg-slate-900/95 md:bg-none md:px-5 md:py-3 lg:px-6">
         <button
           type="button"
           onClick={() => handleNavigate('dashboard')}
-          className="flex shrink-0 items-baseline gap-1.5 select-none cursor-pointer"
+          className="flex shrink-0 cursor-pointer items-baseline gap-1.5 select-none"
         >
           <span className="font-mono text-xl font-bold tracking-tight text-white">
             Priority
@@ -302,16 +328,16 @@ export default function App() {
           aria-label={isMenuOpen ? 'Закрыть меню' : 'Открыть меню'}
           aria-expanded={isMenuOpen}
           onClick={() => setIsMenuOpen((prev) => !prev)}
-          className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-slate-200 transition hover:border-slate-700 hover:text-white min-[901px]:hidden cursor-pointer"
+          className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800/90 bg-slate-950/75 p-2 text-slate-200 backdrop-blur-sm transition hover:border-slate-700 hover:text-white min-[901px]:hidden"
         >
           {isMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
 
         <ul
           id="nav-links"
-          className={`hidden items-center gap-1 lg:gap-2 min-[901px]:flex ${
+          className={`hidden shrink-0 items-center gap-0.5 xl:gap-1 min-[901px]:flex ${
             isMenuOpen
-              ? '!flex absolute left-0 top-full w-full flex-col gap-0 border-b border-slate-800 bg-slate-900 shadow-2xl shadow-black/40'
+              ? '!flex absolute left-0 top-full w-full flex-col gap-0 border-b border-slate-800 bg-slate-900/95 shadow-2xl shadow-black/40 backdrop-blur-md'
               : ''
           }`}
         >
@@ -330,18 +356,18 @@ export default function App() {
                 onDrop={(e) => handleDropOnItem(e, item.id)}
                 onDragEnd={handleDragEnd}
                 title="Перетащи, чтобы поменять местами"
-                className={`w-full min-[901px]:w-auto rounded-lg transition ${
+                className={`w-full shrink-0 rounded-lg transition min-[901px]:w-auto ${
                   isDraggingThis ? 'opacity-50 scale-[0.98]' : ''
                 } ${
                   isDragTarget
-                    ? 'ring-2 ring-emerald-400/70 bg-emerald-500/10'
+                    ? 'bg-emerald-500/10 ring-2 ring-emerald-400/70'
                     : ''
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`flex w-full items-center justify-center gap-2 border-b border-slate-800/70 px-4 py-3.5 text-sm font-medium transition min-[901px]:justify-start min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-3 min-[901px]:py-2 cursor-grab active:cursor-grabbing ${
+                  className={`flex w-full cursor-grab items-center justify-center gap-1.5 whitespace-nowrap border-b border-slate-800/70 px-3 py-3 text-xs font-medium transition active:cursor-grabbing min-[901px]:justify-start min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-2.5 min-[901px]:py-2 ${
                     isActive
                       ? 'bg-emerald-500/15 text-emerald-300'
                       : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
@@ -354,31 +380,31 @@ export default function App() {
             );
           })}
 
-          <li className="flex w-full items-center justify-center gap-2 border-t border-slate-800 bg-slate-950/50 px-4 py-3 min-[901px]:ml-2 min-[901px]:w-auto min-[901px]:border-t-0 min-[901px]:bg-transparent min-[901px]:p-0">
+          <li className="flex w-full shrink-0 items-center justify-center gap-1.5 border-t border-slate-800 bg-slate-950/50 px-4 py-3 min-[901px]:ml-1.5 min-[901px]:w-auto min-[901px]:border-t-0 min-[901px]:bg-transparent min-[901px]:p-0">
             <button
               type="button"
               onClick={() => {
                 setIsMenuOpen(false);
                 setIsProfileOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white cursor-pointer"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white"
             >
-              <UserCog className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="max-w-[120px] truncate">@{displayUsername}</span>
+              <UserCog className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span className="max-w-[96px] truncate">@{displayUsername}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs font-medium text-rose-300 transition hover:border-rose-500/50 hover:text-rose-200 cursor-pointer"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-500/30 bg-rose-950/20 px-2.5 py-2 text-xs font-medium text-rose-300 transition hover:border-rose-500/50 hover:text-rose-200"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
               <span>Выйти</span>
             </button>
           </li>
         </ul>
       </nav>
 
-      <main className="min-w-0 overflow-x-hidden p-4 sm:p-6 md:p-8">
+      <main className="w-full px-2.5 pt-1 pb-4 sm:px-6 sm:pt-3 sm:pb-6 md:p-8">
         {renderPage()}
       </main>
 

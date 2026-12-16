@@ -1,20 +1,18 @@
 import type { AuthUser } from './types';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { HOMEWORK_STORAGE_KEY } from './services/aiAssistant';
 
 const ACTIVE_USER_KEY = 'priority_active_user_v1';
 const LOCAL_USERS_KEY = 'priority_local_users_v1';
-const FLASHCARDS_STORAGE_KEY = 'priority_flashcards_rb_v1';
-const SATURDAY_ENABLED_STORAGE_KEY = 'priority_schedule_saturday_v1';
 
 export const APP_DATA_KEYS = [
   'priority_subjects_rb_v1',
   'priority_grades_rb_v1',
   'priority_quarters_archive_rb_v1',
   'priority_schedule_rb_v1',
-  SATURDAY_ENABLED_STORAGE_KEY,
-  HOMEWORK_STORAGE_KEY,
-  FLASHCARDS_STORAGE_KEY,
+  'priority_schedule_saturday_v1',
+  'priority_homework_rb_v1',
+  'priority_flashcards_rb_v1',
+  'priority_reminders_rb_v1',
 ] as const;
 
 export const DATA_SYNC_EVENT = 'priority:data-updated';
@@ -134,6 +132,23 @@ export function applyAppStorageSnapshot(snapshot: Record<string, unknown> | null
     window.dispatchEvent(new Event('priority:schedule-hydrated'));
     window.dispatchEvent(new Event(DATA_SYNC_EVENT));
   }
+}
+
+export async function pullLatestStateFromCloud(userId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+
+  const { data: row, error } = await supabase
+    .from('user_profiles')
+    .select('app_state')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !row?.app_state || typeof row.app_state !== 'object') {
+    return false;
+  }
+
+  applyAppStorageSnapshot(row.app_state as Record<string, unknown>);
+  return true;
 }
 
 export function getCachedActiveUser(): AuthUser | null {

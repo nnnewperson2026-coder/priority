@@ -701,7 +701,12 @@ export default function AiAssistant() {
     return cached[0]?.id || '';
   });
 
-  const [showStartMenu, setShowStartMenu] = useState<boolean>(true);
+  const [showStartMenu, setShowStartMenu] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return false;
+    }
+    return true;
+  });
 
   const resolvedActiveSessionId = useMemo(() => {
     if (sessions.length === 0) return '';
@@ -883,7 +888,6 @@ export default function AiAssistant() {
         return;
       }
 
-      // Браузер может сам закрыть сессию по таймауту тишины — переподнимаем, пока юзер не выключил сам
       setInput((currentVal) => {
         const prefix = joinSpeechParts(voiceBaseInputRef.current, '');
         const delta = currentVal.startsWith(prefix)
@@ -1349,21 +1353,23 @@ export default function AiAssistant() {
     providers.find((p) => p.id === currentProvider)?.label ?? currentProvider;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-3 px-1 sm:space-y-4 sm:px-2 md:px-1">
-      <header className="flex items-center justify-between gap-2 pl-10 sm:pl-12 md:pl-0">
-        <h1 className="text-xl font-bold leading-none tracking-tight text-white sm:text-2xl">
+    <div className="mx-auto max-w-6xl space-y-2.5 sm:space-y-4 sm:px-2 md:px-1">
+      <header className="flex items-center justify-between gap-2 px-1 md:px-0">
+        <h1 className="text-lg font-bold leading-none tracking-tight text-white sm:text-2xl">
           Priority AI
         </h1>
       </header>
 
-      <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-start md:gap-3.5">
+      <div className="relative flex items-start gap-2 md:gap-3.5">
         <aside
-          className={`shrink-0 rounded-2xl border border-slate-800/80 bg-slate-900/50 p-1.5 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            settingsOpen ? 'w-full md:w-72' : 'w-full md:w-12'
+          className={`sticky top-14 z-20 shrink-0 rounded-xl border border-slate-800/80 bg-slate-900/80 p-1 backdrop-blur-md transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:top-20 md:rounded-2xl md:bg-slate-900/50 md:p-1.5 md:backdrop-blur-none ${
+            settingsOpen
+              ? 'w-[calc(100vw-2.25rem)] max-w-xs md:w-72'
+              : 'w-9 md:w-12'
           }`}
         >
           <div className="flex items-start justify-between gap-1.5">
-            <div className="flex shrink-0 flex-row items-center gap-1.5 md:flex-col">
+            <div className="flex shrink-0 flex-col items-center gap-1">
               <button
                 type="button"
                 onClick={handleFlagToggle}
@@ -1371,14 +1377,14 @@ export default function AiAssistant() {
                 title={
                   settingsOpen ? 'Закрыть настройки' : 'Открыть настройки чата'
                 }
-                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors duration-200 ${
+                className={`flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors duration-200 md:h-9 md:w-9 ${
                   settingsOpen
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+                    : 'border-slate-800 bg-slate-950/75 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
                 }`}
               >
                 <Settings
-                  className={`h-[18px] w-[18px] transition-transform duration-300 ${
+                  className={`h-3.5 w-3.5 transition-transform duration-300 md:h-[18px] md:w-[18px] ${
                     settingsOpen ? 'rotate-45' : 'rotate-0'
                   }`}
                 />
@@ -1386,15 +1392,24 @@ export default function AiAssistant() {
 
               <button
                 type="button"
+                onClick={handleCreateNewChat}
+                title="Новый чат"
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800 bg-slate-950/75 text-slate-300 transition-colors duration-200 hover:border-emerald-500/40 hover:text-emerald-300 md:h-9 md:w-9"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 md:h-[18px] md:w-[18px]" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowStartMenu((prev) => !prev)}
                 title={showStartMenu ? 'Скрыть меню' : 'Открыть меню'}
-                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors duration-200 ${
+                className={`flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors duration-200 md:h-9 md:w-9 ${
                   showStartMenu
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
+                    : 'border-slate-800 bg-slate-950/75 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300'
                 }`}
               >
-                <Sparkles className="h-[18px] w-[18px]" />
+                <Sparkles className="h-3.5 w-3.5 md:h-[18px] md:w-[18px]" />
               </button>
             </div>
 
@@ -1634,7 +1649,7 @@ export default function AiAssistant() {
           </CollapsibleDrawerSection>
         </aside>
 
-        <div className="flex min-h-[58dvh] min-w-0 flex-1 flex-col justify-between gap-3 sm:min-h-[520px] sm:gap-4">
+        <div className="flex min-h-[66dvh] min-w-0 flex-1 flex-col justify-between gap-2.5 sm:min-h-[520px] sm:gap-4">
           {showStartMenu ? (
             <div className="flex flex-1 flex-col justify-between rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5 sm:p-5">
               <div className="space-y-3.5">
@@ -1765,7 +1780,7 @@ export default function AiAssistant() {
           ) : (
             <div
               ref={chatScrollRef}
-              className="max-h-[60dvh] space-y-3 overflow-y-auto pr-0.5 sm:max-h-[62vh] sm:space-y-3.5 sm:pr-1"
+              className="flex-1 space-y-2.5 overflow-y-auto pr-0.5 sm:max-h-[62vh] sm:space-y-3.5 sm:pr-1"
             >
               {messagesToRender.map((msg) => {
                 const isLastAssistant =
@@ -1775,7 +1790,7 @@ export default function AiAssistant() {
                 return (
                   <div
                     key={msg.id}
-                    className={`rounded-2xl p-3.5 text-sm leading-relaxed sm:p-4 ${
+                    className={`rounded-2xl p-3 text-sm leading-relaxed sm:p-4 ${
                       msg.role === 'user'
                         ? 'ml-auto max-w-[94%] border border-emerald-500/30 bg-emerald-500/10 text-emerald-50 sm:max-w-2xl'
                         : 'mr-auto max-w-full border border-slate-800/90 bg-slate-900/75 text-slate-200 sm:max-w-4xl'
@@ -1883,20 +1898,20 @@ export default function AiAssistant() {
             </div>
           )}
 
-          <div className="space-y-2">
+          <div className="sticky bottom-2 z-10 space-y-2 md:static">
             {error && (
               <p className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-300">
                 {error}
               </p>
             )}
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-2.5 shadow-lg shadow-black/25 sm:p-3">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-2 shadow-lg shadow-black/30 backdrop-blur-md sm:p-3 md:backdrop-blur-none">
               {attachments.length > 0 && (
-                <div className="mb-2.5 flex flex-wrap gap-2">
+                <div className="mb-2 flex flex-wrap gap-2">
                   {attachments.map((item) => (
                     <div
                       key={item.id}
-                      className="relative h-16 w-16 overflow-hidden rounded-xl border border-emerald-500/35 bg-slate-950"
+                      className="relative h-14 w-14 overflow-hidden rounded-xl border border-emerald-500/35 bg-slate-950 sm:h-16 sm:w-16"
                     >
                       <img
                         src={item.previewUrl}
@@ -1921,6 +1936,8 @@ export default function AiAssistant() {
                   e.preventDefault();
                   void handleSend(undefined, getNowMs());
                 }}
+                autoComplete="off"
+                data-form-type="other"
                 className="flex items-center gap-1.5 sm:gap-2"
               >
                 <input
@@ -1939,9 +1956,9 @@ export default function AiAssistant() {
                   }
                   onClick={() => fileInputRef.current?.click()}
                   title="Прикрепить фото"
-                  className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40"
+                  className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40 sm:h-11 sm:w-11"
                 >
-                  <ImagePlus className="h-5 w-5" />
+                  <ImagePlus className="h-4 w-4 sm:h-5 sm:w-5" />
                 </button>
 
                 {isSpeechSupported && (
@@ -1957,16 +1974,16 @@ export default function AiAssistant() {
                         ? 'Остановить запись (или нажми «Отправить»)'
                         : 'Надиктовать голосом'
                     }
-                    className={`inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border transition sm:h-11 sm:w-11 ${
                       isRecording
                         ? 'animate-pulse border-rose-500/60 bg-rose-500/20 text-rose-300'
                         : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40'
                     }`}
                   >
                     {isRecording ? (
-                      <Square className="h-4 w-4 fill-current" />
+                      <Square className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
                     ) : (
-                      <Mic className="h-5 w-5" />
+                      <Mic className="h-4 w-4 sm:h-5 sm:w-5" />
                     )}
                   </button>
                 )}
@@ -1974,15 +1991,23 @@ export default function AiAssistant() {
                 <input
                   ref={promptInputRef}
                   type="text"
+                  autoComplete="off"
+                  autoCorrect="on"
+                  autoCapitalize="sentences"
+                  spellCheck={false}
+                  enterKeyHint="send"
+                  inputMode="text"
+                  data-lpignore="true"
+                  data-form-type="other"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={(e) => void handlePaste(e)}
                   placeholder={
                     isRecording
-                      ? 'Запись идёт — говори, выключу сам или по «Отправить»...'
-                      : 'Напиши вопрос, надиктуй или прикрепи фото...'
+                      ? 'Запись идёт...'
+                      : 'Напиши вопрос...'
                   }
-                  className="h-11 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-white placeholder-slate-500 outline-none sm:px-2"
+                  className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-white placeholder-slate-500 outline-none sm:h-11 sm:px-2"
                 />
 
                 <button
@@ -1991,9 +2016,9 @@ export default function AiAssistant() {
                   disabled={
                     isLoading || (!input.trim() && attachments.length === 0)
                   }
-                  className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40 sm:gap-2 sm:px-4"
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40 sm:h-11 sm:gap-2 sm:px-4"
                 >
-                  <Send className="h-5 w-5" />
+                  <Send className="h-4 w-4 sm:h-5 sm:w-5" />
                   <span className="hidden sm:inline">Отправить</span>
                 </button>
               </form>
