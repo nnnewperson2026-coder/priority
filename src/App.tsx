@@ -35,7 +35,11 @@ import {
 
 type AppPageId = DashboardPageId;
 
-const TOP_NAV_ITEMS: Array<{ id: AppPageId; label: string; icon: typeof LayoutDashboard }> = [
+const TOP_NAV_ITEMS: Array<{
+  id: AppPageId;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
   { id: 'dashboard', label: 'Главная', icon: LayoutDashboard },
   { id: 'subjects', label: 'Предметы', icon: BookOpen },
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
@@ -50,7 +54,9 @@ const NAV_ORDER_STORAGE_PREFIX = 'priority_top_nav_order_v1_';
 
 function loadOrderedNavItems(userId?: string | null) {
   try {
-    const raw = window.localStorage.getItem(`${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`);
+    const raw = window.localStorage.getItem(
+      `${NAV_ORDER_STORAGE_PREFIX}${userId || 'guest'}`
+    );
     if (!raw) return TOP_NAV_ITEMS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return TOP_NAV_ITEMS;
@@ -94,7 +100,9 @@ function saveOrderedNavItems(
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getCachedActiveUser());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
+    getCachedActiveUser()
+  );
   const [activePage, setActivePage] = useState<AppPageId>('dashboard');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -283,7 +291,8 @@ export default function App() {
   }
 
   const displayUsername =
-    currentUser.username || normalizeUsername(currentUser.name || currentUser.login);
+    currentUser.username ||
+    normalizeUsername(currentUser.name || currentUser.login);
 
   const renderPage = () => {
     switch (activePage) {
@@ -296,7 +305,9 @@ export default function App() {
       case 'grades':
         return <Grades key={currentUser.id} />;
       case 'homework':
-        return <Homework key={currentUser.id} onNavigate={handleNavigate as never} />;
+        return (
+          <Homework key={currentUser.id} onNavigate={handleNavigate as never} />
+        );
       case 'reminders':
         return <Reminders key={currentUser.id} />;
       case 'flashcards':
@@ -310,11 +321,11 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-950 text-white">
-      <nav className="sticky top-0 z-40 flex w-full items-center justify-between gap-2 bg-gradient-to-b from-slate-950/95 via-slate-950/65 to-transparent px-3 pt-2.5 pb-4 backdrop-blur-md md:border-b md:border-slate-800/80 md:bg-slate-900/95 md:bg-none md:px-5 md:py-3 lg:px-6">
+      <nav className="sticky top-0 z-40 flex w-full items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3.5 py-2.5 shadow-md shadow-black/30 md:px-5 md:py-3 lg:px-6">
         <button
           type="button"
           onClick={() => handleNavigate('dashboard')}
-          className="flex shrink-0 cursor-pointer items-baseline gap-1.5 select-none"
+          className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1 py-0.5 select-none transition hover:opacity-90"
         >
           <span className="font-mono text-xl font-bold tracking-tight text-white">
             Priority
@@ -328,16 +339,20 @@ export default function App() {
           aria-label={isMenuOpen ? 'Закрыть меню' : 'Открыть меню'}
           aria-expanded={isMenuOpen}
           onClick={() => setIsMenuOpen((prev) => !prev)}
-          className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-800/90 bg-slate-950/75 p-2 text-slate-200 backdrop-blur-sm transition hover:border-slate-700 hover:text-white min-[901px]:hidden"
+          className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700/90 bg-slate-800/90 text-slate-100 transition hover:border-emerald-500/50 hover:bg-slate-800 hover:text-white min-[901px]:hidden"
         >
-          {isMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          {isMenuOpen ? (
+            <X className="h-5 w-5" />
+          ) : (
+            <Menu className="h-5 w-5" />
+          )}
         </button>
 
         <ul
           id="nav-links"
           className={`hidden shrink-0 items-center gap-0.5 xl:gap-1 min-[901px]:flex ${
             isMenuOpen
-              ? '!flex absolute left-0 top-full w-full flex-col gap-0 border-b border-slate-800 bg-slate-900/95 shadow-2xl shadow-black/40 backdrop-blur-md'
+              ? '!flex absolute left-0 top-full max-h-[calc(100vh-3.75rem)] w-full flex-col overflow-y-auto border-b border-slate-800 bg-slate-900 shadow-2xl shadow-black/60'
               : ''
           }`}
         >
@@ -345,7 +360,8 @@ export default function App() {
             const Icon = item.icon;
             const isActive = activePage === item.id;
             const isDraggingThis = draggedId === item.id;
-            const isDragTarget = dragOverId === item.id && draggedId !== item.id;
+            const isDragTarget =
+              dragOverId === item.id && draggedId !== item.id;
 
             return (
               <li
@@ -357,7 +373,7 @@ export default function App() {
                 onDragEnd={handleDragEnd}
                 title="Перетащи, чтобы поменять местами"
                 className={`w-full shrink-0 rounded-lg transition min-[901px]:w-auto ${
-                  isDraggingThis ? 'opacity-50 scale-[0.98]' : ''
+                  isDraggingThis ? 'scale-[0.98] opacity-50' : ''
                 } ${
                   isDragTarget
                     ? 'bg-emerald-500/10 ring-2 ring-emerald-400/70'
@@ -367,35 +383,39 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`flex w-full cursor-grab items-center justify-center gap-1.5 whitespace-nowrap border-b border-slate-800/70 px-3 py-3 text-xs font-medium transition active:cursor-grabbing min-[901px]:justify-start min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-2.5 min-[901px]:py-2 ${
+                  className={`flex w-full cursor-grab items-center justify-start gap-2.5 whitespace-nowrap border-b border-slate-800/80 px-4 py-3 text-sm font-medium transition active:cursor-grabbing min-[901px]:rounded-lg min-[901px]:border-b-0 min-[901px]:px-2.5 min-[901px]:py-2 min-[901px]:text-xs ${
                     isActive
                       ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      : 'text-slate-200 hover:bg-slate-800/80 hover:text-white'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-emerald-400' : ''}`} />
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive ? 'text-emerald-400' : 'text-slate-400'
+                    }`}
+                  />
                   <span>{item.label}</span>
                 </button>
               </li>
             );
           })}
 
-          <li className="flex w-full shrink-0 items-center justify-center gap-1.5 border-t border-slate-800 bg-slate-950/50 px-4 py-3 min-[901px]:ml-1.5 min-[901px]:w-auto min-[901px]:border-t-0 min-[901px]:bg-transparent min-[901px]:p-0">
+          <li className="flex w-full shrink-0 items-center justify-between gap-2 bg-slate-950/90 px-4 py-3 min-[901px]:ml-1.5 min-[901px]:w-auto min-[901px]:justify-center min-[901px]:gap-1.5 min-[901px]:bg-transparent min-[901px]:p-0">
             <button
               type="button"
               onClick={() => {
                 setIsMenuOpen(false);
                 setIsProfileOpen(true);
               }}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white"
+              className="inline-flex flex-1 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-2 text-xs font-medium text-slate-100 transition hover:border-emerald-500/40 hover:text-white min-[901px]:flex-initial min-[901px]:rounded-lg min-[901px]:border-slate-800 min-[901px]:bg-slate-950/80 min-[901px]:px-2.5"
             >
               <UserCog className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span className="max-w-[96px] truncate">@{displayUsername}</span>
+              <span className="max-w-[120px] truncate">@{displayUsername}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-500/30 bg-rose-950/20 px-2.5 py-2 text-xs font-medium text-rose-300 transition hover:border-rose-500/50 hover:text-rose-200"
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-500/35 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-200 transition hover:border-rose-500/60 hover:text-white min-[901px]:rounded-lg min-[901px]:border-rose-500/30 min-[901px]:bg-rose-950/20 min-[901px]:px-2.5 min-[901px]:text-rose-300"
             >
               <LogOut className="h-3.5 w-3.5 shrink-0" />
               <span>Выйти</span>
@@ -404,7 +424,7 @@ export default function App() {
         </ul>
       </nav>
 
-      <main className="w-full px-2.5 pt-1 pb-2 sm:px-6 sm:pt-3 sm:pb-4 md:px-8 md:py-5">
+      <main className="w-full px-2.5 pt-3 pb-4 sm:px-6 sm:pt-4 sm:pb-6 md:px-8 md:py-5">
         {renderPage()}
       </main>
 
